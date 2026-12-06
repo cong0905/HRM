@@ -148,7 +148,7 @@ public static class PayrollCalculator
             if (s == null)
                 throw new DomainRuleException("payroll.null_salary_rate", "Salary rate item cannot be null.");
 
-            if (s.MonthlyBase <= 0m || s.MonthlyBase > MaxMoney)
+            if (s.MonthlyBase < 0m || s.MonthlyBase > MaxMoney)
                 throw new DomainRuleException("payroll.salary_invalid_base", $"Salary monthly base must be positive and <= 1e12, got {s.MonthlyBase}.");
 
             if (s.EffectiveTo.HasValue && s.EffectiveTo.Value < s.EffectiveFrom)

@@ -14,7 +14,7 @@ public class frmWhitelistMangChamCong : Form
     {
         _service = service;
 
-        Text = "Whitelist mạng chấm công (Admin)";
+        Text = "Mạng chấm công";
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -35,7 +35,8 @@ public class frmWhitelistMangChamCong : Form
         {
             Location = new Point(16, 42),
             Width = 260,
-            PlaceholderText = "Rule whitelist"
+            PlaceholderText = "Địa chỉ IP hoặc dải mạng",
+            AccessibleName = "Địa chỉ mạng"
         };
         Controls.Add(_txtRule);
 
@@ -49,7 +50,7 @@ public class frmWhitelistMangChamCong : Form
 
         var btnThem = new Button
         {
-            Text = "Thêm rule",
+            Text = "Thêm mạng",
             Location = new Point(546, 40),
             Size = new Size(92, 30),
             BackColor = Color.FromArgb(39, 174, 96),
@@ -62,7 +63,7 @@ public class frmWhitelistMangChamCong : Form
 
         var btnXoa = new Button
         {
-            Text = "Xóa rule",
+            Text = "Xóa mạng",
             Location = new Point(646, 40),
             Size = new Size(92, 30),
             BackColor = Color.FromArgb(231, 76, 60),
@@ -96,7 +97,7 @@ public class frmWhitelistMangChamCong : Form
                         col.Visible = false;
                         break;
                     case "Rule":
-                        col.HeaderText = "Rule";
+                        col.HeaderText = "Địa chỉ mạng";
                         col.FillWeight = 130;
                         break;
                     case "GhiChu":
@@ -122,12 +123,20 @@ public class frmWhitelistMangChamCong : Form
         };
         Controls.Add(btnDong);
 
-        Load += async (_, _) => await LoadRulesAsync();
+        Load += async (_, _) =>
+        {
+            try { await LoadRulesAsync(); }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException or System.Text.Json.JsonException)
+            {
+                if (!IsDisposed) MessageBox.Show(this, ex.Message, "Mạng chấm công", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
     }
 
     private async Task LoadRulesAsync()
     {
         var data = await _service.GetWhitelistAsync();
+        if (IsDisposed) return;
         _dgv.DataSource = null;
         _dgv.DataSource = data;
     }

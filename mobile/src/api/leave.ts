@@ -9,6 +9,16 @@ import type {
   PagedResultOfLeaveRecordResponse,
 } from "./types";
 
+export type LeaveType = { code: string; label: string; paid: boolean; usesAnnualBalance: boolean };
+export const getLeaveTypes = (signal?: AbortSignal) =>
+  mobileFetch<LeaveType[]>("/api/v1/leave-requests/types", { method: "GET", signal });
+export const getLeaveRequest = (id: string) =>
+  mobileFetch<LeaveRecordResponse>(`/api/v1/leave-requests/${encodeURIComponent(id)}`);
+export const getLeaveCalendarMonth = (month: string, signal: AbortSignal) =>
+  mobileFetch<{ days: Array<{ date: string; standardMinutes: number | string }> }>(
+    `/api/v1/work-calendars/months/${month.replace("-", "/")}`, { signal },
+  );
+
 const CACHE_KEY_BALANCES = "leave_me_balances";
 const CACHE_KEY_REQUESTS = "leave_me_requests";
 
@@ -105,7 +115,7 @@ export async function cancelLeaveRequest(
   const key = idempotencyKey || generateIdempotencyKey();
 
   const body: CancelLeaveRequest = {
-    reason: reason || "Nhân viên hủy đơn",
+    reason: reason?.trim() || undefined,
     rowVersion: rowVersion || undefined,
   };
 

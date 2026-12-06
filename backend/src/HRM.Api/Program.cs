@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using HRM.Next.Api.Errors;
 using HRM.Next.Api.Health;
 using HRM.Next.Api.Security;
@@ -9,6 +10,7 @@ using HRM.Next.Infrastructure;
 using HRM.Next.Infrastructure.Notifications;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.OpenApi;
@@ -21,6 +23,7 @@ public partial class Program
     {
         var builder = WebApplication.CreateBuilder(args);
         builder.Host.UseDefaultServiceProvider(options => { options.ValidateScopes = true; options.ValidateOnBuild = true; });
+        builder.Services.AddHttpClient();
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddInfrastructure(builder.Configuration);
         builder.Services.AddSingleton<EmailOutboxWorker>();
@@ -47,7 +50,21 @@ public partial class Program
         });
         builder.Services.AddExceptionHandler<ApiExceptionHandler>();
         builder.Services.AddHrmIdentity(builder.Configuration);
+        builder.Services.AddScoped<Microsoft.AspNetCore.Identity.IPasswordHasher<HRM.Next.Infrastructure.Identity.HrmUser>, DesktopCompatiblePasswordHasher>();
         builder.Services.AddHrmAuthorization();
+        var trustedProxies = builder.Configuration.GetSection("AttendanceNetworks:TrustedProxies")
+            .Get<string[]>() ?? [];
+        if (trustedProxies.Length > 0)
+        {
+            builder.Services.Configure<ForwardedHeadersOptions>(options =>
+            {
+                options.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
+                options.ForwardLimit = 1;
+                options.KnownIPNetworks.Clear();
+                options.KnownProxies.Clear();
+                foreach (var proxy in trustedProxies) options.KnownProxies.Add(IPAddress.Parse(proxy));
+            });
+        }
         builder.Services.AddHealthChecks().AddCheck<DatabaseReadinessCheck>("sql", tags: ["ready"]);
         builder.Services.AddOpenApi("v1", options =>
         {
@@ -105,6 +122,7 @@ public partial class Program
 
         var app = builder.Build();
         app.UseExceptionHandler();
+        if (trustedProxies.Length > 0) app.UseForwardedHeaders();
         app.UseStatusCodePages(async context =>
         {
             var http = context.HttpContext;

@@ -17,6 +17,7 @@ export interface InputProps extends TextInputProps {
   error?: string;
   hint?: string;
   containerStyle?: ViewStyle;
+  inputBackgroundColor?: string;
   isPassword?: boolean;
 }
 
@@ -25,6 +26,7 @@ export const Input: React.FC<InputProps> = ({
   error,
   hint,
   containerStyle,
+  inputBackgroundColor,
   isPassword = false,
   ...textInputProps
 }) => {
@@ -37,16 +39,28 @@ export const Input: React.FC<InputProps> = ({
     return colors.border;
   };
 
+  const resolvedBackgroundColor = isFocused
+    ? colors.surface
+    : inputBackgroundColor ?? colors.surface;
+
   return (
     <View style={[styles.container, containerStyle]}>
       <Text style={styles.label} allowFontScaling={true}>
         {label}
       </Text>
 
-      <View style={[styles.inputWrapper, { borderColor: getBorderColor() }]}>
+      <View
+        style={[
+          styles.inputWrapper,
+          {
+            borderColor: getBorderColor(),
+            backgroundColor: resolvedBackgroundColor,
+          },
+        ]}
+      >
         <TextInput
           style={styles.input}
-          placeholderTextColor={colors.textMuted}
+          placeholderTextColor={colors.textSecondary}
           onFocus={() => setIsFocused(true)}
           onBlur={() => setIsFocused(false)}
           secureTextEntry={isPassword && !showPassword}
@@ -93,8 +107,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   inputWrapper: {
-    minHeight: spacing.minTouchTarget,
-    height: spacing.inputHeight,
+    minHeight: spacing.inputHeight,
     borderWidth: 1,
     borderRadius: spacing.radiusSm,
     backgroundColor: colors.surface,
@@ -105,7 +118,6 @@ const styles = StyleSheet.create({
   input: {
     ...typography.body,
     flex: 1,
-    height: "100%",
     color: colors.textPrimary,
   },
   eyeButton: {

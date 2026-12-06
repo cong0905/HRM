@@ -82,6 +82,13 @@ public sealed partial class FoundationSqlTests
         Assert.Single(list!.Items);
         var active = await hrClient.GetFromJsonAsync<PagedResult<EmployeeProfileResponse>>("/api/v1/employees?status=DangLamViec&pageSize=1");
         Assert.Equal(profile.Id, Assert.Single(active!.Items).Id);
+        var byCode = await hrClient.GetFromJsonAsync<PagedResult<EmployeeProfileResponse>>(
+            $"/api/v1/employees?keyword={Uri.EscapeDataString(profile.EmployeeCode)}");
+        Assert.Equal(profile.Id, Assert.Single(byCode!.Items).Id);
+        var byCitizenId = await hrClient.GetFromJsonAsync<PagedResult<EmployeeProfileResponse>>(
+            "/api/v1/employees?keyword=t17-list-citizen");
+        Assert.Equal(profile.Id, Assert.Single(byCitizenId!.Items).Id);
+        await ProblemAsync(await employeeClient.GetAsync("/api/v1/employees?keyword=t17-list-citizen"), HttpStatusCode.Forbidden);
         var inactive = await hrClient.GetFromJsonAsync<PagedResult<EmployeeProfileResponse>>("/api/v1/employees?status=DaNghiViec");
         Assert.Empty(inactive!.Items);
         await ProblemAsync(await hrClient.GetAsync("/api/v1/employees?status=Invented"), HttpStatusCode.BadRequest);

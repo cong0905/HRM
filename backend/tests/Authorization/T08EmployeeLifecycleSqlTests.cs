@@ -16,6 +16,7 @@ using HRM.Next.Domain.Leave;
 using HRM.Next.Domain.Payroll;
 using HRM.Next.Domain.Personnel;
 using HRM.Next.Infrastructure.Identity;
+using HRM.Next.Infrastructure.Notifications;
 using HRM.Next.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -26,6 +27,39 @@ namespace HRM.Next.Tests.Integration;
 
 public sealed partial class FoundationSqlTests
 {
+    [Fact]
+    public async Task Employee_Create_WithConfiguredMail_QueuesUsableActivationLink()
+    {
+        await using var harness = new AuthHarness(sql.ConnectionString, testSender: false, configure: services =>
+            services.Configure<EmailOptions>(options =>
+            {
+                options.DeliveryMode = "smtp";
+                options.ResetUrlOrigin = "https://hrm.example.invalid";
+            }));
+        var hr = await CreateUserWithRolesAsync(harness, "hr-mail", HrmRoles.Hr);
+        using var hrClient = await BearerClientAsync(harness, hr);
+        const string email = "activation-queue@example.invalid";
+        var request = new CreateEmployeeRequest(FullName: "Activation Queue", CitizenId: "038099777555",
+            Email: email, Phone: "0901112233", Address: "Test address",
+            DateOfBirth: new DateOnly(1993, 3, 3), Gender: "Nu", HireDate: new DateOnly(2026, 1, 1),
+            MaritalStatus: null, DepartmentId: null, PositionId: null, Reason: "Test activation delivery");
+
+        using var response = await hrClient.PostAsJsonAsync("/api/v1/employees", request);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = Assert.IsType<CreateEmployeeResponse>(await response.Content.ReadFromJsonAsync<CreateEmployeeResponse>());
+        Assert.Equal("QueuedForDelivery", created.DeliveryStatus);
+        await using var db = sql.CreateContext();
+        var message = await db.EmailOutboxMessages.SingleAsync(row => row.To == email && row.Purpose == "activation");
+        var link = new Uri(message.Body.Split('\n', StringSplitOptions.TrimEntries).Last());
+        Assert.Equal("/activate", link.AbsolutePath);
+        var parameters = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(link.Query);
+        Assert.Equal(created.Profile.UserId, Guid.Parse(parameters["userId"].ToString()));
+        using var applicant = harness.Client();
+        using var activated = await applicant.PostAsJsonAsync("/api/v1/auth/activate",
+            new ResetRequest(created.Profile.UserId, parameters["code"].ToString(), "Activation!Pass2026"));
+        Assert.Equal(HttpStatusCode.NoContent, activated.StatusCode);
+    }
+
     [Fact]
     public async Task Employee_Create_WithInactiveAccount_AndFixedEmployeeRole_Success()
     {

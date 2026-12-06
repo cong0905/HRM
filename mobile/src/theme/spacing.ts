@@ -3,7 +3,7 @@
  * Ràng buộc kích thước theo web/DESIGN.md và hướng dẫn tiếp cận:
  * - Touch target tối thiểu 44dp cho mọi nút tương tác
  * - Padding chuẩn 16dp
- * - Functional radius: 4dp cho input/button, 6dp cho container/drawer
+ * - Bo góc thống nhất giữa các điều khiển và thẻ trên app
  */
 export const spacing = {
   xs: 4,
@@ -19,7 +19,7 @@ export const spacing = {
   buttonHeight: 48,
   
   // Bán kính bo góc công năng (Functional Radius)
-  radiusSm: 4,
-  radiusMd: 6,
-  radiusLg: 8,
+  radiusSm: 10,
+  radiusMd: 14,
+  radiusLg: 18,
 } as const;

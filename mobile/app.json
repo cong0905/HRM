@@ -23,7 +23,9 @@
           "configureAndroidBackup": true
         }
       ],
-      "./plugins/withHrmNetworkSecurity.cjs"
+      "./plugins/withHrmNetworkSecurity.cjs",
+      "./plugins/withHrmAndroidIcons.cjs",
+      "./plugins/withHrmCsvDocument.cjs"
     ]
   }
 }

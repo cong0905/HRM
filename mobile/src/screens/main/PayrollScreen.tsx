@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import {
   View,
   Text,
@@ -7,9 +7,11 @@ import {
   ActivityIndicator,
   TouchableOpacity,
   RefreshControl,
+  BackHandler,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Header } from "../../components/Header";
+import { PageControls } from "../../components/PageControls";
 import { colors } from "../../theme/colors";
 import { spacing } from "../../theme/spacing";
 import { typography } from "../../theme/typography";
@@ -21,21 +23,44 @@ interface PayrollScreenProps {
   onBack?: () => void;
 }
 
+const lineLabels: Record<string, string> = {
+  StandardPay: "Lương theo công",
+  OvertimePay: "Tiền làm thêm",
+  Allowance: "Phụ cấp",
+  Bonus: "Thưởng",
+  OtherDeduction: "Khấu trừ khác",
+  DemoInsurance: "Bảo hiểm",
+  DemoTax: "Thuế thu nhập cá nhân",
+  RoundingAdjustment: "Điều chỉnh làm tròn",
+  LegacyGrossAdjustment: "Điều chỉnh thu nhập từ Windows",
+  LegacyNetAdjustment: "Điều chỉnh thực nhận từ Windows",
+};
+
 export const PayrollScreen: React.FC<PayrollScreenProps> = ({ onBack }) => {
   const [payslips, setPayslips] = useState<PayslipResponse[]>([]);
   const [selectedPayslipId, setSelectedPayslipId] = useState<string | null>(null);
   const [detail, setDetail] = useState<PayslipDetailResponse | null>(null);
+  const isLegacy = detail?.policy.version === "LEGACY_PRE_MIGRATION";
   const [isLoadingList, setIsLoadingList] = useState<boolean>(true);
   const [isLoadingDetail, setIsLoadingDetail] = useState<boolean>(false);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [listAvailable, setListAvailable] = useState(false);
+  const detailRequest = useRef(0);
 
-  const loadList = useCallback(async (bypassCache = false) => {
+  const loadList = useCallback(async (bypassCache = false, requestedPage = 1) => {
+    setIsLoadingList(true);
     try {
       setBannerError(null);
-      const res = await getMyPayslips(1, 20, bypassCache);
+      const res = await getMyPayslips(requestedPage, 20, bypassCache);
       setPayslips(res.items || []);
+      setPage(requestedPage);
+      setTotalPages(res.totalPages ?? Math.ceil(res.totalCount / 20));
+      setListAvailable(true);
     } catch (err) {
+      setListAvailable(false);
       const friendly = getFriendlyErrorMessage(err, "Không thể tải danh sách phiếu lương.");
       setBannerError(friendly.message);
     } finally {
@@ -45,16 +70,22 @@ export const PayrollScreen: React.FC<PayrollScreenProps> = ({ onBack }) => {
   }, []);
 
   const loadDetail = useCallback(async (id: string, bypassCache = false) => {
+    const request = ++detailRequest.current;
     setIsLoadingDetail(true);
     setBannerError(null);
     try {
       const res = await getMyPayslipDetail(id, bypassCache);
-      setDetail(res);
+      if (request === detailRequest.current) setDetail(res);
     } catch (err) {
+      if (request !== detailRequest.current) return;
+      setDetail(null);
       const friendly = getFriendlyErrorMessage(err, "Không thể tải chi tiết phiếu lương.");
       setBannerError(friendly.message);
     } finally {
-      setIsLoadingDetail(false);
+      if (request === detailRequest.current) {
+        setIsLoadingDetail(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
@@ -67,20 +98,31 @@ export const PayrollScreen: React.FC<PayrollScreenProps> = ({ onBack }) => {
     if (selectedPayslipId) {
       void loadDetail(selectedPayslipId, true);
     } else {
-      void loadList(true);
+      void loadList(true, page);
     }
-  }, [selectedPayslipId, loadDetail, loadList]);
+  }, [selectedPayslipId, loadDetail, loadList, page]);
 
   const handleSelectPayslip = (id: string) => {
     setSelectedPayslipId(id);
     void loadDetail(id);
   };
 
-  const handleBackToList = () => {
+  const handleBackToList = useCallback(() => {
+    ++detailRequest.current;
     setSelectedPayslipId(null);
     setDetail(null);
     setBannerError(null);
-  };
+    setRefreshing(false);
+  }, []);
+
+  useEffect(() => {
+    if (!selectedPayslipId) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      handleBackToList();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [selectedPayslipId, handleBackToList]);
 
   const formatCurrency = (amountStr?: string | null, currency = "VND"): string => {
     if (!amountStr) return "0 " + currency;
@@ -141,7 +183,7 @@ export const PayrollScreen: React.FC<PayrollScreenProps> = ({ onBack }) => {
                   Kỳ lương: {detail.periodCode} • Ngày công bố: {formatDate(detail.publishedAtUtc)}
                 </Text>
                 <View style={styles.publishedBadge}>
-                  <Text style={styles.publishedBadgeText}>ĐÃ CÔNG BỐ (PUBLISHED)</Text>
+                  <Text style={styles.publishedBadgeText}>{detail.periodStatus === "Locked" ? "ĐÃ KHÓA" : "ĐÃ CÔNG BỐ"}</Text>
                 </View>
               </View>
 
@@ -174,10 +216,10 @@ export const PayrollScreen: React.FC<PayrollScreenProps> = ({ onBack }) => {
               {/* Dòng tiền chi tiết & Giảm trừ */}
               {detail.calculation.lines && detail.calculation.lines.length > 0 && (
                 <View style={styles.sectionCard}>
-                  <Text style={styles.sectionTitle}>Khoản phụ cấp & Giảm trừ quy định</Text>
+                  <Text style={styles.sectionTitle}>Thu nhập và khấu trừ</Text>
                   {detail.calculation.lines.map((line, idx) => (
                     <View key={idx} style={styles.rowItem}>
-                      <Text style={styles.rowLabel}>{line.code}:</Text>
+                      <Text style={styles.rowLabel}>{lineLabels[line.code] ?? line.code}</Text>
                       <Text style={styles.rowValue}>
                         {formatCurrency(line.amount, detail.currency)}
                       </Text>
@@ -187,7 +229,7 @@ export const PayrollScreen: React.FC<PayrollScreenProps> = ({ onBack }) => {
               )}
 
               {/* Phân tích thời gian công và làm việc */}
-              <View style={styles.sectionCard}>
+              {!isLegacy && <View style={styles.sectionCard}>
                 <Text style={styles.sectionTitle}>Thống kê thời gian làm việc</Text>
 
                 <View style={styles.rowItem}>
@@ -213,10 +255,10 @@ export const PayrollScreen: React.FC<PayrollScreenProps> = ({ onBack }) => {
                     {detail.calculation.approvedOvertimeMinutes} phút
                   </Text>
                 </View>
-              </View>
+              </View>}
 
               {/* Giải thích điều chỉnh làm tròn */}
-              <View style={styles.sectionCard}>
+              {!isLegacy && <View style={styles.sectionCard}>
                 <Text style={styles.sectionTitle}>Quy tắc làm tròn</Text>
 
                 <View style={styles.rowItem}>
@@ -236,7 +278,8 @@ export const PayrollScreen: React.FC<PayrollScreenProps> = ({ onBack }) => {
                 <Text style={styles.policyNotice}>
                   Chính sách áp dụng: Phiên bản {detail.policy.version} • Mẫu hợp đồng chuẩn hóa Asia/Ho_Chi_Minh.
                 </Text>
-              </View>
+              </View>}
+              {isLegacy && <Text style={styles.policyNotice}>{detail.notice}</Text>}
 
               <TouchableOpacity style={styles.backBtn} onPress={handleBackToList}>
                 <Text style={styles.backBtnText}>← Quay lại danh sách phiếu lương</Text>
@@ -247,8 +290,7 @@ export const PayrollScreen: React.FC<PayrollScreenProps> = ({ onBack }) => {
           /* Chế độ xem danh sách phiếu lương */
           <View>
             <Text style={styles.listHeaderSubtitle}>
-              Chỉ các phiếu lương ở trạng thái Published (đã được phòng Lương phê duyệt và công bố)
-              mới hiển thị trên thiết bị di động.
+              Xem phiếu lương đã công bố và lịch sử lương đã khóa từ Windows.
             </Text>
 
             {isLoadingList && !refreshing ? (
@@ -257,7 +299,7 @@ export const PayrollScreen: React.FC<PayrollScreenProps> = ({ onBack }) => {
                 color={colors.primary}
                 style={{ marginVertical: spacing.xxl }}
               />
-            ) : payslips.length === 0 ? (
+            ) : !listAvailable ? null : payslips.length === 0 ? (
               <View style={styles.emptyCard}>
                 <Text style={styles.emptyTitle}>Chưa có phiếu lương công bố</Text>
                 <Text style={styles.emptyText}>
@@ -272,9 +314,12 @@ export const PayrollScreen: React.FC<PayrollScreenProps> = ({ onBack }) => {
                   onPress={() => handleSelectPayslip(item.id)}
                 >
                   <View style={styles.payslipCardHeader}>
-                    <Text style={styles.payslipAmountText}>{formatCurrency(item.amount)}</Text>
+                    <View style={styles.payslipSummary}>
+                      {!!item.periodCode && <Text style={styles.payslipPeriod}>Kỳ lương {item.periodCode}</Text>}
+                      <Text style={styles.payslipAmountText}>{formatCurrency(item.amount)}</Text>
+                    </View>
                     <View style={styles.statusBadgeSmall}>
-                      <Text style={styles.statusBadgeTextSmall}>{item.status}</Text>
+                      <Text style={styles.statusBadgeTextSmall}>{item.status === "Locked" ? "Đã khóa" : "Đã công bố"}</Text>
                     </View>
                   </View>
 
@@ -288,6 +333,8 @@ export const PayrollScreen: React.FC<PayrollScreenProps> = ({ onBack }) => {
                 </TouchableOpacity>
               ))
             )}
+            <PageControls page={page} totalPages={totalPages} disabled={isLoadingList}
+              onChange={next => void loadList(true, next)} />
           </View>
         )}
       </ScrollView>
@@ -368,6 +415,8 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: "700",
   },
+  payslipSummary: { flex: 1, gap: 4, marginRight: spacing.sm },
+  payslipPeriod: { ...typography.label, color: colors.textPrimary },
   statusBadgeSmall: {
     backgroundColor: colors.successLight,
     paddingHorizontal: spacing.sm,

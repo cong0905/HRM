@@ -28,79 +28,31 @@ namespace HRM.GUI.Forms.Main.PhongBan
 
         private async Task LoadView()
         {
-            var lblTitle = new Label
-            {
-                Text = "🏗️ Danh sách phòng ban",
-                Font = new Font("Segoe UI", 16, FontStyle.Bold),
-                ForeColor = Color.FromArgb(30, 60, 120),
-                AutoSize = true,
-                Location = new Point(20, 15)
-            };
+            BackColor = HrmTheme.Canvas;
+            var lblTitle = UIHelper.CreateModuleTitleLabel("Quản lý phòng ban", new Point(20, 14));
+            var searchLabel = new Label { Text = "Tìm phòng ban", AutoSize = true, ForeColor = HrmTheme.Muted,
+                Location = new Point(12, 19) };
+            var txtSearch = new TextBox { Location = new Point(111, 15), Width = 173,
+                Font = new Font("Segoe UI", 10), AccessibleName = "Tìm phòng ban", PlaceholderText = "Tên, mô tả hoặc địa điểm" };
 
-            var txtSearch = new TextBox
-            {
-                Location = new Point(20, 60),
-                Size = new Size(300, 25),
-                Font = new Font("Segoe UI", 10),
-                PlaceholderText = "Nhập tên phòng ban, mô tả, địa điểm..."
-            };
+            var canManage = UIHelper.IsAdmin(_session) || _session?.CanManageDepartments == true;
+            var btnSearch = new Button { Text = "Tìm", Bounds = new Rectangle(296, 11, 56, 33) };
+            var btnAdd = new Button { Text = "Thêm phòng ban", Bounds = new Rectangle(361, 11, 116, 33), Visible = canManage };
+            var btnEdit = new Button { Text = "Chỉnh sửa", Bounds = new Rectangle(486, 11, 80, 33), Visible = canManage };
+            var btnDelete = new Button { Text = "Xóa", Bounds = new Rectangle(574, 11, 50, 33), Visible = canManage };
+            HrmTheme.StyleButton(btnSearch);
+            HrmTheme.StyleButton(btnAdd, primary: true);
+            HrmTheme.StyleButton(btnEdit);
+            HrmTheme.StyleButton(btnDelete);
+            btnDelete.ForeColor = Color.Firebrick;
 
-            var btnSearch = new Button
-            {
-                Text = "🔍 Tìm kiếm",
-                Location = new Point(330, 59),
-                Size = new Size(100, 28),
-                BackColor = Color.FromArgb(41, 128, 185),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand
-            };
-            btnSearch.FlatAppearance.BorderSize = 0;
-
-            var isAdmin = UIHelper.IsAdmin(_session);
-
-            var btnAdd = new Button
-            {
-                Text = "➕ Thêm mới",
-                Location = new Point(440, 59),
-                Size = new Size(100, 28),
-                BackColor = Color.FromArgb(46, 204, 113),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand,
-                Visible = isAdmin
-            };
-            btnAdd.FlatAppearance.BorderSize = 0;
-
-            var btnEdit = new Button
-            {
-                Text = "✏️ Sửa",
-                Location = new Point(550, 59),
-                Size = new Size(80, 28),
-                BackColor = Color.FromArgb(241, 196, 15),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand,
-                Visible = isAdmin
-            };
-            btnEdit.FlatAppearance.BorderSize = 0;
-
-            var btnDelete = new Button
-            {
-                Text = "🗑️ Xóa",
-                Location = new Point(640, 59),
-                Size = new Size(80, 28),
-                BackColor = Color.FromArgb(231, 76, 60),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand,
-                Visible = isAdmin
-            };
-            btnDelete.FlatAppearance.BorderSize = 0;
+            var toolbar = new Panel { Location = new Point(20, 54), Size = new Size(Math.Max(0, Width - 40), 54),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, BackColor = HrmTheme.Surface };
+            toolbar.Controls.AddRange([searchLabel, txtSearch, btnSearch, btnAdd, btnEdit, btnDelete]);
 
             var dgv = UIHelper.CreateStyledDataGridView("dgvPhongBan");
-            dgv.Location = new Point(20, 100);
-            dgv.Size = new Size(Width - 40, Height - 120);
+            dgv.Location = new Point(20, 122);
+            dgv.Size = new Size(Math.Max(0, Width - 40), Math.Max(0, Height - 142));
 
             dgv.DataBindingComplete += (_, _) =>
             {
@@ -127,11 +79,7 @@ namespace HRM.GUI.Forms.Main.PhongBan
             };
 
             Controls.Add(lblTitle);
-            Controls.Add(txtSearch);
-            Controls.Add(btnSearch);
-            Controls.Add(btnAdd);
-            Controls.Add(btnEdit);
-            Controls.Add(btnDelete);
+            Controls.Add(toolbar);
             Controls.Add(dgv);
 
             btnSearch.Click += async (_, _) =>
@@ -149,7 +97,7 @@ namespace HRM.GUI.Forms.Main.PhongBan
                     MessageBox.Show($"Lỗi tìm kiếm: {ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             };
-            txtSearch.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) btnSearch.PerformClick(); };
+            txtSearch.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { btnSearch.PerformClick(); e.SuppressKeyPress = true; } };
 
             btnAdd.Click += async (_, _) =>
             {

@@ -343,8 +343,29 @@ namespace HRM.Next.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<decimal?>("Budget")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .HasColumnType("datetimeoffset(7)");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<int?>("DesktopId")
+                        .HasColumnType("int");
+
+                    b.Property<DateOnly?>("FoundedOn")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Location")
+                        .HasMaxLength(250)
+                        .HasColumnType("nvarchar(250)");
+
+                    b.Property<Guid?>("ManagerId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("Name")
                         .IsConcurrencyToken()
@@ -352,7 +373,17 @@ namespace HRM.Next.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<string>("Status")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("DesktopId")
+                        .IsUnique()
+                        .HasFilter("[DesktopId] IS NOT NULL");
+
+                    b.HasIndex("ManagerId");
 
                     b.HasIndex("Name", "Id");
 
@@ -491,6 +522,72 @@ namespace HRM.Next.Infrastructure.Persistence.Migrations
                         .HasFilter("[Action] = N'Grant'");
 
                     b.ToTable("LeaveLedgerEntries", "personnel");
+                });
+
+            modelBuilder.Entity("HRM.Next.Domain.Notifications.EmailOutboxMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset(7)");
+
+                    b.Property<DateTimeOffset?>("ExpiresAtUtc")
+                        .HasColumnType("datetimeoffset(7)");
+
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<int>("MaxAttempts")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("NextAttemptAtUtc")
+                        .HasColumnType("datetimeoffset(7)");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<DateTimeOffset?>("SentAtUtc")
+                        .HasColumnType("datetimeoffset(7)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("To")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IdempotencyKey")
+                        .IsUnique()
+                        .HasFilter("[IdempotencyKey] IS NOT NULL");
+
+                    b.HasIndex("Status", "NextAttemptAtUtc");
+
+                    b.ToTable("EmailOutboxMessages", "notifications");
                 });
 
             modelBuilder.Entity("HRM.Next.Domain.Payroll.PayrollCalculationBatch", b =>
@@ -828,7 +925,7 @@ namespace HRM.Next.Infrastructure.Persistence.Migrations
 
                     b.ToTable("SalaryHistory", "payroll", t =>
                         {
-                            t.HasCheckConstraint("CK_Salary_Positive", "[MonthlyBase]>0");
+                            t.HasCheckConstraint("CK_Salary_NonNegative", "[MonthlyBase]>=0");
 
                             t.HasCheckConstraint("CK_Salary_Range", "[EffectiveTo] IS NULL OR [EffectiveTo]>=[EffectiveFrom]");
                         });
@@ -872,70 +969,146 @@ namespace HRM.Next.Infrastructure.Persistence.Migrations
                     b.ToTable("ActivationOutboxMessages", "personnel");
                 });
 
-            modelBuilder.Entity("HRM.Next.Domain.Notifications.EmailOutboxMessage", b =>
+            modelBuilder.Entity("HRM.Next.Domain.Personnel.Candidate", b =>
                 {
                     b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<int>("AttemptCount")
-                        .HasColumnType("int");
+                    b.Property<DateTimeOffset?>("AppliedAt")
+                        .HasColumnType("datetimeoffset");
 
-                    b.Property<string>("Body")
-                        .IsRequired()
+                    b.Property<DateOnly>("AppliedOn")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Classification")
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<DateTimeOffset>("CreatedAtUtc")
-                        .HasColumnType("datetimeoffset(7)");
+                    b.Property<string>("CoverLetterUrl")
+                        .HasColumnType("nvarchar(max)");
 
-                    b.Property<DateTimeOffset?>("ExpiresAtUtc")
-                        .HasColumnType("datetimeoffset(7)");
+                    b.Property<string>("Education")
+                        .HasColumnType("nvarchar(max)");
 
-                    b.Property<string>("IdempotencyKey")
-                        .HasMaxLength(128)
-                        .HasColumnType("nvarchar(128)");
+                    b.Property<string>("Email")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
 
-                    b.Property<string>("LastError")
-                        .HasMaxLength(1000)
-                        .HasColumnType("nvarchar(1000)");
+                    b.Property<Guid?>("EmployeeProfileId")
+                        .HasColumnType("uniqueidentifier");
 
-                    b.Property<int>("MaxAttempts")
+                    b.Property<string>("Experience")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("FullName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid>("JobPostingId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("LegacyId")
                         .HasColumnType("int");
 
-                    b.Property<DateTimeOffset?>("NextAttemptAtUtc")
-                        .HasColumnType("datetimeoffset(7)");
+                    b.Property<string>("Notes")
+                        .HasColumnType("nvarchar(max)");
 
-                    b.Property<string>("Purpose")
+                    b.Property<string>("Phone")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ResumeUrl")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
                         .IsRequired()
-                        .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
 
-                    b.Property<DateTimeOffset?>("SentAtUtc")
-                        .HasColumnType("datetimeoffset(7)");
+                    b.Property<string>("Skills")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(30)
                         .HasColumnType("nvarchar(30)");
 
-                    b.Property<string>("Subject")
-                        .IsRequired()
-                        .HasMaxLength(256)
-                        .HasColumnType("nvarchar(256)");
+                    b.HasKey("Id");
 
-                    b.Property<string>("To")
+                    b.HasIndex("EmployeeProfileId")
+                        .IsUnique()
+                        .HasFilter("[EmployeeProfileId] IS NOT NULL");
+
+                    b.HasIndex("JobPostingId");
+
+                    b.HasIndex("LegacyId")
+                        .IsUnique()
+                        .HasFilter("[LegacyId] IS NOT NULL");
+
+                    b.ToTable("Candidates", "personnel");
+                });
+
+            modelBuilder.Entity("HRM.Next.Domain.Personnel.CandidateInterview", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CandidateId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Feedback")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid?>("InterviewerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("LegacyId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Location")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Questions")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Result")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("Round")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
                         .IsRequired()
-                        .HasMaxLength(256)
-                        .HasColumnType("nvarchar(256)");
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTimeOffset>("ScheduledAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<decimal?>("Score")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("IdempotencyKey")
+                    b.HasIndex("InterviewerId");
+
+                    b.HasIndex("LegacyId")
                         .IsUnique()
-                        .HasFilter("[IdempotencyKey] IS NOT NULL");
+                        .HasFilter("[LegacyId] IS NOT NULL");
 
-                    b.HasIndex("Status", "NextAttemptAtUtc");
+                    b.HasIndex("CandidateId", "Round")
+                        .IsUnique();
 
-                    b.ToTable("EmailOutboxMessages", "notifications");
+                    b.ToTable("CandidateInterviews", "personnel");
                 });
 
             modelBuilder.Entity("HRM.Next.Domain.Personnel.EmployeeCodeCounter", b =>
@@ -1042,6 +1215,77 @@ namespace HRM.Next.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("EmployeeProfiles", "personnel");
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
+            modelBuilder.Entity("HRM.Next.Domain.Personnel.EmployeeReview", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal?>("AttendanceRate")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<decimal?>("AttendanceScore")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<decimal?>("DeadlineScore")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal?>("HoursRate")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<decimal?>("HoursWorked")
+                        .HasPrecision(7, 2)
+                        .HasColumnType("decimal(7,2)");
+
+                    b.Property<decimal?>("KpiScore")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<int?>("LegacyId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal?>("PunctualityRate")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<Guid>("ReviewPeriodId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateOnly?>("ReviewedOn")
+                        .HasColumnType("date");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmployeeId");
+
+                    b.HasIndex("LegacyId")
+                        .IsUnique()
+                        .HasFilter("[LegacyId] IS NOT NULL");
+
+                    b.HasIndex("ReviewPeriodId", "EmployeeId")
+                        .IsUnique();
+
+                    b.ToTable("EmployeeReviews", "personnel");
                 });
 
             modelBuilder.Entity("HRM.Next.Domain.Personnel.HrEmployeeAssignment", b =>
@@ -1075,6 +1319,76 @@ namespace HRM.Next.Infrastructure.Persistence.Migrations
                     b.ToTable("HrEmployeeAssignments", "personnel");
                 });
 
+            modelBuilder.Entity("HRM.Next.Domain.Personnel.JobPosting", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateOnly?>("Deadline")
+                        .HasColumnType("date");
+
+                    b.Property<Guid?>("DepartmentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("LegacyId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Location")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal?>("MaxSalary")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("MinSalary")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("Openings")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("PostedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("PostedByEmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Requirements")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DepartmentId");
+
+                    b.HasIndex("LegacyId")
+                        .IsUnique()
+                        .HasFilter("[LegacyId] IS NOT NULL");
+
+                    b.HasIndex("PostedByEmployeeId");
+
+                    b.ToTable("JobPostings", "personnel");
+                });
+
             modelBuilder.Entity("HRM.Next.Domain.Personnel.LeaveRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1106,6 +1420,13 @@ namespace HRM.Next.Infrastructure.Persistence.Migrations
                     b.Property<DateOnly>("EndDate")
                         .HasColumnType("date");
 
+                    b.Property<string>("LeaveTypeCode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Annual");
+
                     b.Property<string>("Reason")
                         .IsRequired()
                         .HasMaxLength(500)
@@ -1136,7 +1457,10 @@ namespace HRM.Next.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("EmployeeId", "Status");
 
-                    b.ToTable("LeaveRecords", "personnel");
+                    b.ToTable("LeaveRecords", "personnel", t =>
+                        {
+                            t.HasCheckConstraint("CK_LeaveRecords_Type", "[LeaveTypeCode] IN ('Annual','Sick','Unpaid','Personal','Maternity')");
+                        });
                 });
 
             modelBuilder.Entity("HRM.Next.Domain.Personnel.Position", b =>
@@ -1158,6 +1482,44 @@ namespace HRM.Next.Infrastructure.Persistence.Migrations
                     b.HasIndex("Name", "Id");
 
                     b.ToTable("Positions", "personnel");
+                });
+
+            modelBuilder.Entity("HRM.Next.Domain.Personnel.ReviewPeriod", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateOnly>("EndDate")
+                        .HasColumnType("date");
+
+                    b.Property<bool>("IsClosed")
+                        .HasColumnType("bit");
+
+                    b.Property<int?>("LegacyId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LegacyId")
+                        .IsUnique()
+                        .HasFilter("[LegacyId] IS NOT NULL");
+
+                    b.ToTable("ReviewPeriods", "personnel");
                 });
 
             modelBuilder.Entity("HRM.Next.Infrastructure.Identity.AccountSession", b =>
@@ -1211,6 +1573,9 @@ namespace HRM.Next.Infrastructure.Persistence.Migrations
                         .HasColumnType("bit");
 
                     b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsAdministrativelyLocked")
                         .HasColumnType("bit");
 
                     b.Property<bool>("LockoutEnabled")
@@ -1478,6 +1843,14 @@ namespace HRM.Next.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("HRM.Next.Domain.Departments.Department", b =>
+                {
+                    b.HasOne("HRM.Next.Domain.Personnel.EmployeeProfile", null)
+                        .WithMany()
+                        .HasForeignKey("ManagerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("HRM.Next.Domain.Leave.LeaveBalance", b =>
                 {
                     b.HasOne("HRM.Next.Domain.Personnel.EmployeeProfile", null)
@@ -1657,6 +2030,34 @@ namespace HRM.Next.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("HRM.Next.Domain.Personnel.Candidate", b =>
+                {
+                    b.HasOne("HRM.Next.Domain.Personnel.EmployeeProfile", null)
+                        .WithMany()
+                        .HasForeignKey("EmployeeProfileId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("HRM.Next.Domain.Personnel.JobPosting", null)
+                        .WithMany()
+                        .HasForeignKey("JobPostingId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("HRM.Next.Domain.Personnel.CandidateInterview", b =>
+                {
+                    b.HasOne("HRM.Next.Domain.Personnel.Candidate", null)
+                        .WithMany()
+                        .HasForeignKey("CandidateId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("HRM.Next.Domain.Personnel.EmployeeProfile", null)
+                        .WithMany()
+                        .HasForeignKey("InterviewerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("HRM.Next.Domain.Personnel.EmployeeProfile", b =>
                 {
                     b.HasOne("HRM.Next.Domain.Departments.Department", null)
@@ -1672,6 +2073,21 @@ namespace HRM.Next.Infrastructure.Persistence.Migrations
                     b.HasOne("HRM.Next.Infrastructure.Identity.HrmUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("HRM.Next.Domain.Personnel.EmployeeReview", b =>
+                {
+                    b.HasOne("HRM.Next.Domain.Personnel.EmployeeProfile", null)
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("HRM.Next.Domain.Personnel.ReviewPeriod", null)
+                        .WithMany()
+                        .HasForeignKey("ReviewPeriodId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -1694,6 +2110,19 @@ namespace HRM.Next.Infrastructure.Persistence.Migrations
                         .HasForeignKey("HrUserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("HRM.Next.Domain.Personnel.JobPosting", b =>
+                {
+                    b.HasOne("HRM.Next.Domain.Departments.Department", null)
+                        .WithMany()
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("HRM.Next.Domain.Personnel.EmployeeProfile", null)
+                        .WithMany()
+                        .HasForeignKey("PostedByEmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("HRM.Next.Domain.Personnel.LeaveRecord", b =>

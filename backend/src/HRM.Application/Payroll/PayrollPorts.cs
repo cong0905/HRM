@@ -8,7 +8,8 @@ public sealed record PayslipResponse(
     Guid EmployeeId,
     decimal Amount,
     string Status,
-    DateTimeOffset? PublishedAtUtc);
+    DateTimeOffset? PublishedAtUtc,
+    string? PeriodCode = null);
 
 public sealed record PayrollPeriodResponse(
     Guid Id,

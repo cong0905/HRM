@@ -65,10 +65,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
    * Khôi phục phiên an toàn từ SecureStore khi ứng dụng khởi chạy (Session Restoration).
    * Chống flash dữ liệu cũ hoặc flash màn hình đăng nhập trước khi hoàn tất kiểm tra.
    */
-  const bootstrapSession = useCallback(async (): Promise<void> => {
-    setStatus("bootstrapping");
+  const bootstrapSession = useCallback(async (keepNavigation = false): Promise<void> => {
+    if (!keepNavigation) {
+      setStatus("bootstrapping");
+      setUser(null);
+    }
     setError(null);
-    setUser(null); // Che dữ liệu người dùng khi đang bootstrap
 
     const bootstrapEpoch = SessionManager.getEpoch();
 
@@ -147,19 +149,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
    * - Khi quay lại (resume): xác minh lại phiên với server để phát hiện thu hồi từ web.
    */
   useEffect(() => {
+    let activation = 0;
     const handleAppStateChange = (nextAppState: AppStateStatus) => {
+      const turn = ++activation;
       if (nextAppState === "background" || nextAppState === "inactive") {
         setIsAppBackgrounded(true);
       } else if (nextAppState === "active") {
-        setIsAppBackgrounded(false);
         if (statusRef.current === "authenticated" || statusRef.current === "offline_session") {
-          void bootstrapSession();
+          void bootstrapSession(statusRef.current === "authenticated").finally(() => {
+            if (turn === activation) setIsAppBackgrounded(false);
+          });
+        } else {
+          setIsAppBackgrounded(false);
         }
       }
     };
 
     const sub = AppState.addEventListener("change", handleAppStateChange);
     return () => {
+      activation++;
       sub.remove();
     };
   }, [bootstrapSession]);

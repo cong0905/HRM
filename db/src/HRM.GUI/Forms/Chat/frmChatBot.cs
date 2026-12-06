@@ -3,6 +3,8 @@ using System.Drawing;
 using System.Windows.Forms;
 using HRM.BLL.Interfaces;
 using HRM.Common.DTOs;
+using HRM.GUI.Helpers;
+using HRM.GUI.Integration;
 using System.Linq;
 
 namespace HRM.GUI.Forms.Chat
@@ -11,40 +13,48 @@ namespace HRM.GUI.Forms.Chat
     {
         private readonly IGeminiService _geminiService;
         private readonly IDonNghiPhepService _donNghiPhepService;
-        private UserSessionDTO? _session;
-        private string _systemInstruction = "";
+        private const string GeneralInstruction = "Bạn là trợ lý của HRM. Hướng dẫn người dùng bằng tiếng Việt. Không tự suy đoán số dư nghỉ phép hoặc dữ liệu nhân sự.";
+        private string _systemInstruction = GeneralInstruction;
 
         public frmChatBot(IGeminiService geminiService, IDonNghiPhepService donNghiPhepService)
         {
             InitializeComponent();
             _geminiService = geminiService;
             _donNghiPhepService = donNghiPhepService;
+            pnlHeader.BackColor = HrmTheme.Navy;
+            pnlInput.BackColor = HrmTheme.Canvas;
+            HrmTheme.StyleButton(btnSend, primary: true);
+            txtInput.PlaceholderText = "Nhập câu hỏi về HRM";
+            txtInput.AccessibleName = "Câu hỏi";
+            txtInput.MaxLength = 2000;
         }
 
-        public async void SetSession(UserSessionDTO session)
+        public async Task SetSessionAsync(UserSessionDTO session)
         {
-            _session = session;
-
-            // Truy vấn dữ liệu thực tế từ Database
-            int maNhanVien = session.MaNhanVien;
-            int namHienTai = DateTime.Now.Year;
-            var soNgayPhepDTO = await _donNghiPhepService.GetSoNgayPhepAsync(maNhanVien, namHienTai);
-            
-            int soNgayPhepConLai = soNgayPhepDTO != null ? soNgayPhepDTO.SoNgayConLai : 0;
-
-            // Gắn thông tin vào System Instruction (Ngữ cảnh ẩn)
-            _systemInstruction = $"Bạn là trợ lý ảo thân thiện của hệ thống HRM. " +
-                                 $"Thông tin người dùng đang chat: Tên là {session.HoTen}, chức vụ {session.VaiTro}, phòng ban {session.TenPhongBan}. " +
-                                 $"Dữ liệu nhân sự: Người này còn lại {soNgayPhepConLai} ngày nghỉ phép trong năm nay. " +
-                                 $"Quy tắc: Xưng hô lịch sự bằng tên người dùng, nếu hỏi về ngày phép thì lấy dữ liệu trên để trả lời một cách tự nhiên.";
-
-            AppendMessage("Gemini", $"Xin chào {session.HoTen}! Tôi là trợ lý AI. Tôi đã được cung cấp thông tin cơ bản của bạn. Tôi có thể giúp gì cho bạn hôm nay?", Color.Blue);
+            AppendMessage("Trợ lý", $"Xin chào {session.HoTen}! Bạn cần hướng dẫn gì trong HRM?", HrmTheme.Blue);
+            if (_geminiService is ApiAssistantService) return;
+            btnSend.Enabled = false;
+            try
+            {
+                var balance = await _donNghiPhepService.GetSoNgayPhepAsync(session.MaNhanVien, DateTime.UtcNow.AddHours(7).Year);
+                if (balance is not null)
+                    _systemInstruction = $"{GeneralInstruction} Số ngày phép còn lại của người đang hỏi là {balance.SoNgayConLai}.";
+            }
+            catch (Exception)
+            {
+                if (!IsDisposed && !Disposing)
+                    AppendMessage("Trợ lý", "Chưa tải được quỹ phép cá nhân. Bạn vẫn có thể hỏi cách sử dụng HRM.", HrmTheme.Muted);
+            }
+            finally
+            {
+                if (!IsDisposed && !Disposing) btnSend.Enabled = true;
+            }
         }
 
         private async void btnSend_Click(object? sender, EventArgs e)
         {
             string userMessage = txtInput.Text.Trim();
-            if (string.IsNullOrEmpty(userMessage)) return;
+            if (string.IsNullOrEmpty(userMessage) || !btnSend.Enabled) return;
 
             // Hiển thị tin nhắn của người dùng
             AppendMessage("Bạn", userMessage, Color.Green);
@@ -52,15 +62,14 @@ namespace HRM.GUI.Forms.Chat
             btnSend.Enabled = false;
 
             // Hiển thị trạng thái đang xử lý
-            AppendMessage("Gemini", "Đang suy nghĩ...", Color.Gray);
+            AppendMessage("Trợ lý", "Đang suy nghĩ...", Color.Gray);
 
-            // Gọi API Gemini
-            string response = await _geminiService.GetResponseAsync(userMessage, _systemInstruction);
-
-            // Xóa dòng "Đang suy nghĩ..." và hiển thị câu trả lời
+            string response;
+            try { response = await _geminiService.GetResponseAsync(userMessage, _systemInstruction); }
+            catch (Exception) { response = "Chưa kết nối được với trợ lý. Bạn có thể gửi lại câu hỏi."; }
+            if (IsDisposed || Disposing) return;
             RemoveLastLine();
-            AppendMessage("Gemini", response, Color.Blue);
-
+            AppendMessage("Trợ lý", response, HrmTheme.Blue);
             btnSend.Enabled = true;
             txtInput.Focus();
         }

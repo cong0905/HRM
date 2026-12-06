@@ -7,6 +7,7 @@ namespace HRM.BLL.Interfaces;
 
 public interface IChamCongService
 {
+    bool UsesSharedAttendance => false;
     Task<ChamCongDTO?> CheckInAsync(int maNhanVien, string? hwid = null);
     Task<ChamCongDTO?> CheckOutAsync(int maNhanVien, string? hwid = null);
     Task<bool> IsCurrentNetworkAllowedAsync();
@@ -15,6 +16,7 @@ public interface IChamCongService
     Task RemoveWhitelistAsync(int maWhitelist);
     Task<ChamCongDTO> AddByAdminAsync(int maNhanVien, ChamCongAdminUpdateDTO dto);
     Task<ChamCongDTO?> GetTodayAsync(int maNhanVien);
+    Task<LichChamCongDTO?> GetTodayShiftAsync() => Task.FromResult<LichChamCongDTO?>(null);
     /// <summary>Nhân viên có đơn nghỉ đã duyệt trùng ngày (không chấm công vào/tan ca).</summary>
     Task<bool> HasApprovedLeaveOnDateAsync(int maNhanVien, DateTime ngay);
     Task<List<ChamCongDTO>> GetHistoryAsync(int maNhanVien, DateTime tuNgay, DateTime denNgay);
@@ -22,4 +24,5 @@ public interface IChamCongService
     Task<List<DateTime>> GetDistinctAttendanceDatesInMonthAsync(int maNhanVien, int year, int month);
     Task<List<DateTime>> GetDistinctAttendanceDatesInMonthAllAsync(int year, int month);
     Task UpdateByAdminAsync(int maChamCong, ChamCongAdminUpdateDTO dto);
+    Task UpdateByAdminAsync(ChamCongDTO row, ChamCongAdminUpdateDTO dto) => UpdateByAdminAsync(row.MaChamCong, dto);
 }

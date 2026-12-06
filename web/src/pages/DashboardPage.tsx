@@ -1,38 +1,35 @@
 import React from "react";
-import { Button, Empty } from "antd";
+import { Empty } from "antd";
 import {
   TeamOutlined,
   ClockCircleOutlined,
   DollarCircleOutlined,
   SettingOutlined,
-  KeyOutlined,
   RightOutlined,
+  CalendarOutlined,
+  FundOutlined,
+  ProfileOutlined,
+  QuestionCircleOutlined,
 } from "@ant-design/icons";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { WorkforceDashboard } from "../features/dashboard/WorkforceDashboard";
 import { DashboardMetrics } from "../features/dashboard/DashboardMetrics";
-
-const roleNames: Record<string, string> = {
-  SystemAdmin: "Quản trị hệ thống",
-  HR: "Nhân sự",
-  Hr: "Nhân sự",
-  Payroll: "Tiền lương",
-  Employee: "Nhân viên",
-};
 
 export const DashboardPage: React.FC = () => {
   const { user, hasPermission } = useAuth();
+  const date = new Intl.DateTimeFormat("vi-VN", { weekday: "long", day: "numeric", month: "numeric", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date());
   const modules = [
     {
       path: "/personnel",
-      name: "Hồ sơ Nhân sự",
+      name: "Nhân viên",
       detail: "Hồ sơ, phòng ban và chức vụ",
       icon: <TeamOutlined />,
       permissions: ["employees.read", "employees.manage"],
     },
     {
       path: "/attendance",
-      name: "Chấm công & Điểm danh",
+      name: "Chấm công",
       detail: "Theo dõi công và thời gian làm việc",
       icon: <ClockCircleOutlined />,
       permissions: ["attendance.read_all", "attendance.read_own", "attendance.manage"],
@@ -45,8 +42,36 @@ export const DashboardPage: React.FC = () => {
       permissions: ["payroll.read_all", "payroll.read_own"],
     },
     {
+      path: "/leave",
+      name: "Nghỉ phép",
+      detail: "Quỹ phép và đơn nghỉ",
+      icon: <CalendarOutlined />,
+      permissions: ["leaves.read_own", "leaves.read_all", "leaves.approve"],
+    },
+    {
+      path: "/recruitment",
+      name: "Tuyển dụng",
+      detail: "Tin tuyển dụng, ứng viên và phỏng vấn",
+      icon: <ProfileOutlined />,
+      permissions: ["recruitment.manage"],
+    },
+    {
+      path: "/performance",
+      name: "Hiệu suất",
+      detail: "Kỳ đánh giá và KPI nhân viên",
+      icon: <FundOutlined />,
+      permissions: ["performance.manage"],
+    },
+    {
+      path: "/my-performance",
+      name: "Hiệu suất của tôi",
+      detail: "Điểm và kết quả từ các kỳ đã chốt",
+      icon: <FundOutlined />,
+      permissions: ["performance.read_own"],
+    },
+    {
       path: "/admin",
-      name: "Quản trị Hệ thống",
+      name: "Quản lý tài khoản",
       detail: "Tài khoản và quyền truy cập",
       icon: <SettingOutlined />,
       permissions: ["accounts.manage", "accounts.assign_roles"],
@@ -55,36 +80,19 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <div className="page-container">
-      <div className="page-heading">
+      <div className="page-heading overview-heading">
         <div>
-          <h1>Tổng quan</h1>
-          <p>Chào mừng trở lại, {user?.username || "Người dùng"}!</p>
+          <p>{date}</p>
+          <h1>Tổng quan hệ thống</h1>
+          <p>Xin chào, {user?.username || "Người dùng"}</p>
         </div>
       </div>
 
-      <section className="account-summary" aria-label="Thông tin tài khoản">
-        <span className="account-initial account-initial-large" aria-hidden="true">
-          {user?.username?.slice(0, 2).toUpperCase() || "NV"}
-        </span>
-        <div className="account-summary-info">
-          <strong>{user?.username || "Người dùng"}</strong>
-          <span>
-            {user?.roles?.map((role) => roleNames[role] || role).join(", ") || "Chưa được gán vai trò"}
-          </span>
-        </div>
-        <Link to="/change-password">
-          <Button icon={<KeyOutlined />}>Đổi mật khẩu tài khoản</Button>
-        </Link>
-      </section>
-
-      {/* Real Permission-based Metrics Cards */}
-      <DashboardMetrics />
-
       <section className="module-section" aria-labelledby="modules-heading">
-        <h2 id="modules-heading">Không gian làm việc</h2>
+        <h2 id="modules-heading">Truy cập nhanh</h2>
         {modules.length > 0 ? (
           <div className="module-list">
-            {modules.map((module) => (
+            {modules.slice(0, 4).map((module) => (
               <Link to={module.path} className="module-row" key={module.path}>
                 <span className="module-icon" aria-hidden="true">
                   {module.icon}
@@ -103,6 +111,23 @@ export const DashboardPage: React.FC = () => {
             description="Tài khoản chưa được cấp quyền truy cập phân hệ. Vui lòng liên hệ quản trị viên."
           />
         )}
+      </section>
+      <WorkforceDashboard />
+      <DashboardMetrics />
+      <section className="module-section" aria-labelledby="more-modules-heading">
+        <h2 id="more-modules-heading">Nghiệp vụ khác</h2>
+        <div className="module-list">
+        {modules.slice(4).map(module => <Link to={module.path} className="module-row" key={module.path}>
+          <span className="module-icon" aria-hidden="true">{module.icon}</span>
+          <span className="module-copy"><strong>{module.name}</strong><span>{module.detail}</span></span>
+          <RightOutlined aria-hidden="true" />
+        </Link>)}
+        <Link to="/help" className="module-row">
+          <span className="module-icon" aria-hidden="true"><QuestionCircleOutlined /></span>
+          <span className="module-copy"><strong>Trợ lý AI</strong><span>Tra cứu hướng dẫn nghiệp vụ</span></span>
+          <RightOutlined aria-hidden="true" />
+        </Link>
+        </div>
       </section>
     </div>
   );

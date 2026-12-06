@@ -1,3 +1,4 @@
+using HRM.GUI.Integration;
 using HRM.BLL.Interfaces;
 using HRM.Common.DTOs;
 using HRM.DAL.Repositories;
@@ -11,6 +12,7 @@ namespace HRM.GUI.Forms.Main
         private readonly INhanVienService _nhanVienService;
         private readonly IPhongBanService _phongBanService;
         private readonly IRepository<ChucVu> _chucVuRepo;
+        private readonly TextBox _address = new() { MaxLength = 256, Name = "txtDiaChi" };
 
         public frmThemNhanVien(INhanVienService nhanVienService, IPhongBanService phongBanService, IRepository<ChucVu> chucVuRepo)
         {
@@ -18,6 +20,17 @@ namespace HRM.GUI.Forms.Main
             _phongBanService = phongBanService;
             _chucVuRepo = chucVuRepo;
             InitializeComponent();
+            if (_nhanVienService is ApiEmployeeService)
+            {
+                var addressLabel = new Label { Text = "Địa chỉ:", AutoSize = true, Location = new Point(30, 480) };
+                _address.SetBounds(120, 477, 260, txtEmail.Height);
+                _address.AccessibleName = "Địa chỉ";
+                Controls.Add(addressLabel);
+                Controls.Add(_address);
+                btnLuu.Top += 40;
+                ClientSize = new Size(ClientSize.Width, ClientSize.Height + 40);
+                RequiredFieldHelper.MarkRequired(addressLabel, lblCCCD, lblDienThoai, lblEmail);
+            }
             // Trường bắt buộc: Họ tên, Phòng ban, Chức vụ
             RequiredFieldHelper.MarkRequired(lblHoTen, lblPhongBan, lblChucVu);
         }
@@ -54,6 +67,12 @@ namespace HRM.GUI.Forms.Main
                 return;
             }
 
+            if (_nhanVienService is ApiEmployeeService && new[] { _address.Text, txtCCCD.Text, txtSoDienThoai.Text, txtEmail.Text, cboGioiTinh.Text }.Any(string.IsNullOrWhiteSpace))
+            {
+                MessageBox.Show("Vui lòng nhập CCCD, email, số điện thoại, giới tính và địa chỉ.", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
             try
             {
                 btnLuu.Enabled = false;
@@ -66,6 +85,7 @@ namespace HRM.GUI.Forms.Main
                     SoDienThoai = txtSoDienThoai.Text.Trim(),
                     Email = txtEmail.Text.Trim(),
                     CCCD = txtCCCD.Text.Trim(),
+                    DiaChi = _address.Text.Trim(),
                     MaPhongBan = cboPhongBan.SelectedValue as int?,
                     MaChucVu = cboChucVu.SelectedValue as int?,
                     MucLuong = decimal.TryParse(txtMucLuong.Text.Trim(), out var luong) ? luong : 0,
@@ -73,20 +93,30 @@ namespace HRM.GUI.Forms.Main
                     TrangThai = "Đang làm việc"
                 };
 
-                var nhanVienMoi = await _nhanVienService.CreateAsync(dto);
+                var nhanVienMoi = _nhanVienService is ApiEmployeeService shared
+                    ? await shared.CreateAsync(dto, CandidateOrigin)
+                    : await _nhanVienService.CreateAsync(dto);
 
-                string tenDangNhap = !string.IsNullOrWhiteSpace(dto.Email)
-                    ? dto.Email.Trim().ToLower()
-                    : dto.HoTen.Trim().ToLower();
-                string matKhauMacDinh = dto.NgaySinh.ToString("dd/MM/yyyy");
+                if (_nhanVienService is ApiEmployeeService)
+                {
+                    MessageBox.Show($"Đã tạo hồ sơ {nhanVienMoi.MaNV}. Tài khoản đang chờ kích hoạt qua HRM.",
+                        "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                else
+                {
+                    var tenDangNhap = !string.IsNullOrWhiteSpace(dto.Email)
+                        ? dto.Email.Trim().ToLower()
+                        : dto.HoTen.Trim().ToLower();
+                    var matKhauMacDinh = dto.NgaySinh.ToString("dd/MM/yyyy");
 
-                MessageBox.Show(
-                    $"Thêm nhân viên thành công!\n\n" +
-                    $"📌 Tài khoản đã được tạo tự động:\n" +
-                    $"   • Tên đăng nhập: {tenDangNhap}\n" +
-                    $"   • Mật khẩu: {matKhauMacDinh}\n\n" +
-                    $"Vui lòng thông báo nhân viên đổi mật khẩu sau khi đăng nhập lần đầu.",
-                    "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(
+                        $"Thêm nhân viên thành công!\n\n" +
+                        $"Tài khoản đã được tạo tự động.\n" +
+                        $"Tên đăng nhập: {tenDangNhap}\n" +
+                        $"Mật khẩu: {matKhauMacDinh}\n\n" +
+                        $"Vui lòng thông báo nhân viên đổi mật khẩu sau khi đăng nhập lần đầu.",
+                        "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
                 this.DialogResult = DialogResult.OK;
                 this.Close();
             }
@@ -104,6 +134,8 @@ namespace HRM.GUI.Forms.Main
         [System.ComponentModel.Browsable(false)]
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public HRM.Domain.Entities.UngVien? UngVienTruocDo { get; set; }
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal (Guid Id, string Version)? CandidateOrigin { get; set; }
 
         private async void frmThemNhanVien_Load(object sender, EventArgs e)
         {

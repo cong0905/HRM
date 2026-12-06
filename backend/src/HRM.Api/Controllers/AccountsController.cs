@@ -22,7 +22,7 @@ public sealed record AssignRolesRequest(
 public sealed record DisableAccountRequest(
     [Required, StringLength(500)] string Reason);
 
-public sealed record AccountResponse(Guid Id, string Username, bool IsActive, List<string> Roles);
+public sealed record AccountResponse(Guid Id, string Username, bool IsActive, List<string> Roles, bool CanEnable = false);
 
 public sealed record AssignScopesRequest(
     [Required] List<Guid> EmployeeIds,
@@ -37,6 +37,8 @@ public sealed record HrScopeAssignmentResponse(
     Guid EmployeeId,
     DateTimeOffset AssignedAtUtc,
     Guid? AssignedBy);
+
+public sealed record ScopeEmployeeResponse(Guid EmployeeId, string EmployeeCode, string FullName, bool IsAssigned);
 
 [ApiController]
 [Route("api/v1/accounts")]
@@ -67,8 +69,14 @@ public sealed class AccountsController(
         var ids = users.Select(u => u.Id).ToArray();
         var assignments = await (from ur in db.UserRoles join r in db.Roles on ur.RoleId equals r.Id
             where ids.Contains(ur.UserId) select new { ur.UserId, r.Name }).ToListAsync(token);
+        var ineligible = await db.EmployeeProfiles.AsNoTracking()
+            .Where(profile => ids.Contains(profile.UserId) && (profile.Status == "DaNghiViec" || profile.Status == "DinhChi"))
+            .Select(profile => profile.UserId).ToListAsync(token);
+        var disabledProfiles = ineligible.ToHashSet();
         return Ok(new PagedResult<AccountResponse>(users.Select(u => new AccountResponse(u.Id, u.UserName ?? "", u.IsActive,
-            assignments.Where(r => r.UserId == u.Id).Select(r => r.Name!).Order().ToList())).ToList(), page, pageSize, total));
+            assignments.Where(r => r.UserId == u.Id).Select(r => r.Name!).Order().ToList(),
+            !u.IsActive && u.IsAdministrativelyLocked && !string.IsNullOrEmpty(u.PasswordHash) && !disabledProfiles.Contains(u.Id)
+            )).ToList(), page, pageSize, total));
     }
 
     [HttpPut("{id:guid}/roles", Name = "AssignAccountRoles")]
@@ -160,8 +168,8 @@ public sealed class AccountsController(
         var user = await userManager.FindByIdAsync(id.ToString());
         if (user is null) return ProblemResult(404, "accounts.user_not_found");
 
-        var revoked = await accountService.RevokeAllAsync(id, disable: true, token);
-        if (!revoked) return ProblemResult(400, "accounts.disable_failed");
+        if (!await accountService.DisableByAdminAsync(id, token))
+            return ProblemResult(400, "accounts.disable_failed");
 
         var auditEvent = new AuditEvent
         {
@@ -183,6 +191,40 @@ public sealed class AccountsController(
         return NoContent();
     }
 
+    [HttpPost("{id:guid}/enable", Name = "EnableAccount")]
+    [Authorize(Policy = HrmPolicies.AccountsManage)]
+    [ProducesResponseType(204)]
+    [ProducesResponseType<ProblemDetails>(400)]
+    [ProducesResponseType<ProblemDetails>(401)]
+    [ProducesResponseType<ProblemDetails>(403)]
+    [ProducesResponseType<ProblemDetails>(404)]
+    [ProducesResponseType<ProblemDetails>(409)]
+    public async Task<IActionResult> Enable(Guid id, [FromBody] DisableAccountRequest request, CancellationToken token)
+    {
+        if (id == security.CurrentUserId) return ProblemResult(403, "accounts.cannot_enable_self");
+        await using var transaction = await db.Database.BeginTransactionAsync(token);
+        if (!await db.Users.AnyAsync(user => user.Id == id, token))
+            return ProblemResult(404, "accounts.user_not_found");
+        if (!await accountService.EnableByAdminAsync(id, token))
+            return ProblemResult(409, "accounts.enable_not_available");
+
+        await auditRepo.RecordAsync(new AuditEvent
+        {
+            Id = Guid.NewGuid(),
+            OccurredAtUtc = clock.GetUtcNow(),
+            ActorId = security.CurrentUserId,
+            ActorUsername = security.CurrentUsername,
+            TraceId = Activity.Current?.Id ?? HttpContext.TraceIdentifier,
+            Action = "accounts.enabled",
+            EntityName = "HrmUser",
+            EntityId = id.ToString(),
+            Reason = AuditMasker.SanitizeFreeText(request.Reason),
+            Payload = AuditMasker.MaskObject(new { targetUserId = id })
+        }, token);
+        await transaction.CommitAsync(token);
+        return NoContent();
+    }
+
     [HttpGet("{id:guid}/scopes", Name = "GetAccountScopes")]
     [Authorize(Policy = HrmPolicies.HrScopeManage)]
     [ProducesResponseType<List<HrScopeAssignmentResponse>>(200)]
@@ -201,6 +243,42 @@ public sealed class AccountsController(
             .ToListAsync(token);
 
         return Ok(scopes);
+    }
+
+    [HttpGet("{id:guid}/scope-employees", Name = "ListAccountScopeEmployees")]
+    [Authorize(Policy = HrmPolicies.HrScopeManage)]
+    [ProducesResponseType<PagedResult<ScopeEmployeeResponse>>(200)]
+    [ProducesResponseType<ProblemDetails>(400)]
+    [ProducesResponseType<ProblemDetails>(401)]
+    [ProducesResponseType<ProblemDetails>(403)]
+    [ProducesResponseType<ProblemDetails>(404)]
+    public async Task<ActionResult<PagedResult<ScopeEmployeeResponse>>> ListScopeEmployees(Guid id, CancellationToken token,
+        [Range(1, int.MaxValue)] int page = 1, [Range(1, 100)] int pageSize = 20, [StringLength(100)] string? keyword = null,
+        bool? assigned = null)
+    {
+        if ((long)(page - 1) * pageSize > int.MaxValue) return ProblemResult(400, "pagination.invalid");
+        if (!await db.Users.AsNoTracking().AnyAsync(user => user.Id == id, token))
+            return ProblemResult(404, "accounts.user_not_found");
+
+        var query = db.EmployeeProfiles.AsNoTracking().Select(employee => new
+        {
+            EmployeeId = employee.Id,
+            employee.EmployeeCode,
+            employee.FullName,
+            IsAssigned = db.HrEmployeeAssignments.Any(scope => scope.HrUserId == id && scope.EmployeeId == employee.Id)
+        });
+        if (!string.IsNullOrWhiteSpace(keyword))
+        {
+            var term = keyword.Trim();
+            query = query.Where(employee => employee.EmployeeCode.Contains(term) || employee.FullName.Contains(term));
+        }
+        if (assigned.HasValue) query = query.Where(employee => employee.IsAssigned == assigned.Value);
+        var total = await query.LongCountAsync(token);
+        var items = await query.OrderBy(employee => employee.FullName).ThenBy(employee => employee.EmployeeId)
+            .Skip((page - 1) * pageSize).Take(pageSize)
+            .Select(employee => new ScopeEmployeeResponse(employee.EmployeeId, employee.EmployeeCode, employee.FullName, employee.IsAssigned))
+            .ToListAsync(token);
+        return Ok(new PagedResult<ScopeEmployeeResponse>(items, page, pageSize, total));
     }
 
     [HttpPost("{id:guid}/scopes", Name = "AssignAccountScopes")]

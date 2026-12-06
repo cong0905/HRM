@@ -1,6 +1,8 @@
 using System.Text.Json;
 using HRM.Next.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace HRM.Ops.Migration;
 
@@ -61,6 +63,35 @@ public static class Program
                     return report.CanProceed ? 0 : 2;
                 }
 
+                case "share-desktop":
+                {
+                    var source = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(legacyConn);
+                    var target = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(nextConn);
+                    if (!source.DataSource.Equals(target.DataSource, StringComparison.OrdinalIgnoreCase) ||
+                        !source.InitialCatalog.Equals(target.InitialCatalog, StringComparison.OrdinalIgnoreCase) ||
+                        !System.Text.RegularExpressions.Regex.IsMatch(target.InitialCatalog, "^HRM_Desktop_Demo_[0-9a-fA-F]{32}$"))
+                        throw new InvalidOperationException("Shared mode requires the same desktop demo database.");
+                    var check = await new MigrationValidator(reader).ValidateAsync("Windows", "Shared");
+                    if (!check.CanProceed) throw new InvalidOperationException("Desktop validation failed. Run dry-run for details.");
+
+                    const string recruitmentBackfill = "20261130165904_SharedDesktopRecruitment";
+                    const string sharedFoundation = "20261130164737_AdministrativeAccountLock";
+                    var appliedMigrations = await db.Database.GetAppliedMigrationsAsync();
+                    if (!appliedMigrations.Contains(recruitmentBackfill))
+                        await db.GetService<IMigrator>().MigrateAsync(sharedFoundation);
+
+                    // The later recruitment and performance migrations resolve
+                    // their Windows foreign keys using these shared identities.
+                    MigrationMappingLedger ledger;
+                    await using (var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable))
+                    {
+                        ledger = await new MigrationEngine(reader, db, sharedDesktop: true).ExecuteMigrationAsync();
+                        await transaction.CommitAsync();
+                    }
+                    await db.Database.MigrateAsync();
+                    Console.WriteLine($"Shared Windows catalog prepared for {ledger.Employees.Count} employees.");
+                    return 0;
+                }
                 case "migrate":
                 {
                     Console.WriteLine("=== EXECUTING MIGRATION ===");

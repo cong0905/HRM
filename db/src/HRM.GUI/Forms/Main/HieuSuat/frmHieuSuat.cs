@@ -31,7 +31,7 @@ public sealed partial class frmHieuSuat : UserControl
         _hieuSuatService = hieuSuatService;
 
         Dock = DockStyle.Fill;
-        BackColor = Color.White;
+        BackColor = HrmTheme.Canvas;
         Load += frmHieuSuat_Load;
     }
 
@@ -40,74 +40,42 @@ public sealed partial class frmHieuSuat : UserControl
         Load -= frmHieuSuat_Load;
         BuildLayout();
         WireEvents();
-        await ReloadKyDanhGiaAsync();
-        await LoadGridAsync();
+        try
+        {
+            await ReloadKyDanhGiaAsync();
+            await LoadGridAsync();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Không tải được hiệu suất", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void BuildLayout()
     {
-        _lblTitle = UIHelper.CreateModuleTitleLabel("📈 Quản lý hiệu suất", new Point(20, 15));
-        _txtSearch = UIHelper.CreateSearchTextBox(new Point(20, 60), new Size(260, 25), "Tên nhân viên / phòng ban...");
-        _lblKy = UIHelper.CreateFilterLabel("Kỳ đánh giá:", new Point(290, 63));
-        _cboKyDanhGia = UIHelper.CreateFilterComboBox(new Point(370, 60), new Size(220, 25));
+        _lblTitle = UIHelper.CreateModuleTitleLabel("Quản lý hiệu suất", new Point(20, 14));
+        _txtSearch = UIHelper.CreateSearchTextBox(Point.Empty, new Size(245, 25), "Tên nhân viên");
+        _txtSearch.AccessibleName = "Tìm hiệu suất";
+        _txtSearch.Margin = new Padding(0, 5, 14, 0);
+        _lblKy = UIHelper.CreateFilterLabel("Kỳ đánh giá", Point.Empty);
+        _lblKy.Margin = new Padding(0, 8, 7, 0);
+        _cboKyDanhGia = UIHelper.CreateFilterComboBox(Point.Empty, new Size(188, 25));
+        _cboKyDanhGia.AccessibleName = "Kỳ đánh giá";
+        _cboKyDanhGia.Margin = new Padding(0, 5, 0, 0);
 
-        _btnKyDanhGia = UIHelper.CreateActionButton(
-            "🗂️ Kỳ đánh giá",
-            new Point(600, 59),
-            new Size(105, 28),
-            Color.FromArgb(52, 152, 219));
-
-        _btnReset = UIHelper.CreateActionButton(
-            "🔄 Reset",
-            new Point(710, 59),
-            new Size(70, 28),
-            Color.FromArgb(149, 165, 166));
-
-        _btnAdd = UIHelper.CreateActionButton(
-            "➕ Thêm mới",
-            new Point(790, 59),
-            new Size(100, 28),
-            Color.FromArgb(46, 204, 113));
-
-        _btnEdit = UIHelper.CreateActionButton(
-            "✏️ Sửa",
-            new Point(900, 59),
-            new Size(70, 28),
-            Color.FromArgb(241, 196, 15));
-
-        _btnDelete = UIHelper.CreateActionButton(
-            "🗑️ Xóa",
-            new Point(980, 59),
-            new Size(70, 28),
-            Color.FromArgb(231, 76, 60));
-
-        _btnExport = UIHelper.CreateActionButton(
-            "⬇️ Xuất CSV",
-            new Point(1060, 59),
-            new Size(90, 28),
-            Color.FromArgb(52, 152, 219));
+        _btnKyDanhGia = HrmTheme.RegisterAction("Kỳ đánh giá", 101);
+        _btnReset = HrmTheme.RegisterAction("Xóa bộ lọc", 92);
+        _btnAdd = HrmTheme.RegisterAction("Thêm đánh giá", 114, primary: true);
+        _btnEdit = HrmTheme.RegisterAction("Chỉnh sửa", 82);
+        _btnDelete = HrmTheme.RegisterAction("Xóa", 59);
+        _btnDelete.ForeColor = Color.Firebrick;
+        _btnExport = HrmTheme.RegisterAction("Xuất CSV", 83);
+        var toolbar = HrmTheme.CreateRegisterToolbar(this, [_txtSearch, _lblKy, _cboKyDanhGia],
+            [_btnAdd, _btnEdit, _btnDelete, _btnKyDanhGia, _btnReset, _btnExport]);
 
         _dgv = UIHelper.CreateStyledDataGridView("dgvHieuSuat");
-        _dgv.Location = new Point(20, 100);
-        _dgv.Size = new Size(Width - 40, Height - 120);
-
-        Controls.Add(_lblTitle);
-        Controls.Add(_txtSearch);
-        Controls.Add(_lblKy);
-        Controls.Add(_cboKyDanhGia);
-        Controls.Add(_btnKyDanhGia);
-        Controls.Add(_btnReset);
-        Controls.Add(_btnAdd);
-        Controls.Add(_btnEdit);
-        Controls.Add(_btnDelete);
-        Controls.Add(_btnExport);
-        Controls.Add(_dgv);
-
-        Resize += (_, _) =>
-        {
-            if (_dgv == null) return;
-            _dgv.Size = new Size(Math.Max(200, Width - 40), Math.Max(200, Height - 120));
-        };
+        _dgv.SetBounds(20, 153, Math.Max(0, Width - 40), Math.Max(0, Height - 173));
+        Controls.AddRange([_lblTitle, toolbar, _dgv]);
     }
 
     internal sealed class LookupItem

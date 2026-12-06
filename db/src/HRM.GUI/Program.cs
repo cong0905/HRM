@@ -1,3 +1,4 @@
+using HRM.GUI.Integration;
 
 using HRM.BLL.Interfaces;
 using HRM.BLL.Services;
@@ -30,23 +31,6 @@ static class Program
         ConfigureServices(services, configuration);
         ServiceProvider = services.BuildServiceProvider();
 
-        // Tự động Migration khi khởi động
-        using (var scope = ServiceProvider.CreateScope())
-        {
-            var dbContext = scope.ServiceProvider.GetRequiredService<HrmDbContext>();
-            try
-            {
-                // Tự động tạo DB và cập nhật bản migration mới nhất
-                dbContext.Database.Migrate();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Lỗi khởi tạo Database: {ex.Message}\n\nHãy đảm bảo SQL Server instance trong appsettings.json đang bật và cho phép kết nối.",
-                    "Lỗi hệ thống", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-        }
-
         Application.Run(ServiceProvider.GetRequiredService<Forms.Auth.frmLogin>());
     }
 
@@ -76,17 +60,54 @@ static class Program
 
         // Services (BLL)
         services.AddScoped<IAuthService, AuthService>();
-        services.AddScoped<INhanVienService, NhanVienService>();
-        services.AddScoped<IPhongBanService, PhongBanService>();
-        services.AddScoped<IChamCongService, ChamCongService>();
-        services.AddScoped<IDonNghiPhepService, DonNghiPhepService>();
+        services.AddScoped<NhanVienService>();
+        services.AddScoped<INhanVienService>(provider =>
+        {
+            var session = provider.GetRequiredService<HrmApiSession>();
+            var legacy = provider.GetRequiredService<NhanVienService>();
+            return session.Enabled ? new ApiEmployeeService(session, legacy) : legacy;
+        });
+        services.AddSingleton(_ => new HrmApiSession(configuration["HrmApi:Origin"], configuration["HrmApi:PinnedCertificatePath"]));
+        services.AddScoped<PhongBanService>();
+        services.AddScoped<IPhongBanService>(provider =>
+        {
+            var session = provider.GetRequiredService<HrmApiSession>();
+            var legacy = provider.GetRequiredService<PhongBanService>();
+            return session.Enabled ? new ApiDepartmentService(session, legacy) : legacy;
+        });
+        services.AddScoped<ChamCongService>();
+        services.AddScoped<IChamCongService>(provider =>
+        {
+            var api = provider.GetRequiredService<HrmApiSession>();
+            var legacy = provider.GetRequiredService<ChamCongService>();
+            return api.Enabled
+                ? new ApiAttendanceService(api, legacy, provider.GetRequiredService<NhanVienService>())
+                : legacy;
+        });
+        services.AddScoped<DonNghiPhepService>();
+        services.AddScoped<IDonNghiPhepService>(provider =>
+        {
+            var api = provider.GetRequiredService<HrmApiSession>();
+            return api.Enabled ? new ApiLeaveService(api) : provider.GetRequiredService<DonNghiPhepService>();
+        });
         services.AddScoped<ITaiKhoanService, TaiKhoanService>();
-        services.AddScoped<IHieuSuatService, HieuSuatService>();
+        services.AddScoped<HieuSuatService>();
+        services.AddScoped<IHieuSuatService>(provider =>
+        {
+            var api = provider.GetRequiredService<HrmApiSession>();
+            return api.Enabled ? new ApiPerformanceService(api, provider.GetRequiredService<INhanVienService>())
+                : provider.GetRequiredService<HieuSuatService>();
+        });
         services.AddScoped<IPhongVanService, PhongVanService>();
         services.AddScoped<ITinTuyenDungService, TinTuyenDungService>();
         services.AddScoped<IBangLuongService, BangLuongService>();
         services.AddScoped<IUngVienService, UngVienService>();
-        services.AddScoped<IGeminiService, GeminiService>();
+        services.AddScoped<GeminiService>();
+        services.AddScoped<IGeminiService>(provider =>
+        {
+            var api = provider.GetRequiredService<HrmApiSession>();
+            return api.Enabled ? new ApiAssistantService(api) : provider.GetRequiredService<GeminiService>();
+        });
         services.AddScoped<IDashboardService, DashboardService>();
 
         // Email sender - configure from appsettings.json (Smtp section)

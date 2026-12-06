@@ -177,4 +177,20 @@ describe("Attendance API - Chấm công trực tuyến và bảo vệ Idempotenc
     expect(res.items.length).toBe(1);
     expect(res.items[0]?.businessDate).toBe("2026-11-19");
   });
+
+  test("Các khoảng ngày khác nhau có truy vấn và cache riêng", async () => {
+    const fetchHistory = jest.fn(async (input: RequestInfo | URL) => {
+      const from = new URL(input.toString()).searchParams.get("from");
+      return new Response(JSON.stringify({ items: [], page: 1, pageSize: 20, totalCount: from ? 1 : 5, totalPages: 1 }), {
+        status: 200, headers: { "Content-Type": "application/json" },
+      });
+    });
+    globalThis.fetch = fetchHistory;
+    const range = { from: "2026-11-12", to: "2026-11-30" };
+    expect((await getOwnAttendanceHistory()).totalCount).toBe(5);
+    expect((await getOwnAttendanceHistory(1, 20, false, range)).totalCount).toBe(1);
+    expect((await getOwnAttendanceHistory(1, 20, false, range)).totalCount).toBe(1);
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    expect(fetchHistory.mock.calls[1]?.[0].toString()).toContain("from=2026-11-12&to=2026-11-30");
+  });
 });

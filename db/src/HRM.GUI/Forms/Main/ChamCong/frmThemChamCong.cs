@@ -76,7 +76,8 @@ public class frmThemChamCong : Form
 
         var lblGioRa = new Label { Text = "Giờ ra (HH:mm)", Location = new Point(pad, y + 3), AutoSize = true };
         Controls.Add(lblGioRa);
-        HRM.GUI.Helpers.RequiredFieldHelper.MarkRequired(lblGioRa);
+        if (!_chamCongService.UsesSharedAttendance)
+            HRM.GUI.Helpers.RequiredFieldHelper.MarkRequired(lblGioRa);
         _txtGioRa = new TextBox
         {
             Location = new Point(160, y),
@@ -86,7 +87,8 @@ public class frmThemChamCong : Form
         Controls.Add(_txtGioRa);
         y += 36;
 
-        Controls.Add(new Label { Text = "Trạng thái", Location = new Point(pad, y + 3), AutoSize = true });
+        var lblTrangThai = new Label { Text = "Trạng thái", Location = new Point(pad, y + 3), AutoSize = true };
+        Controls.Add(lblTrangThai);
         _cboTrangThai = new ComboBox
         {
             Location = new Point(160, y),
@@ -101,7 +103,8 @@ public class frmThemChamCong : Form
         Controls.Add(_cboTrangThai);
         y += 36;
 
-        Controls.Add(new Label { Text = "Hình thức", Location = new Point(pad, y + 3), AutoSize = true });
+        var lblHinhThuc = new Label { Text = "Hình thức", Location = new Point(pad, y + 3), AutoSize = true };
+        Controls.Add(lblHinhThuc);
         _txtHinhThuc = new TextBox
         {
             Location = new Point(160, y),
@@ -111,14 +114,21 @@ public class frmThemChamCong : Form
         Controls.Add(_txtHinhThuc);
         y += 36;
 
-        Controls.Add(new Label { Text = "Ghi chú", Location = new Point(pad, y + 3), AutoSize = true });
+        if (_chamCongService.UsesSharedAttendance)
+        {
+            lblTrangThai.Visible = _cboTrangThai.Visible = lblHinhThuc.Visible = _txtHinhThuc.Visible = false;
+            y -= 72;
+        }
+
+        Controls.Add(new Label { Text = _chamCongService.UsesSharedAttendance ? "Lý do (≥ 10 ký tự)" : "Ghi chú", Location = new Point(pad, y + 3), AutoSize = true });
         _txtGhiChu = new TextBox
         {
             Location = new Point(160, y),
             Width = 320,
             Height = 78,
             Multiline = true,
-            ScrollBars = ScrollBars.Vertical
+            ScrollBars = ScrollBars.Vertical,
+            MaxLength = _chamCongService.UsesSharedAttendance ? 500 : 32767
         };
         Controls.Add(_txtGhiChu);
         y += 96;

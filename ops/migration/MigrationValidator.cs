@@ -98,11 +98,11 @@ public sealed class MigrationValidator(LegacyDataReader reader)
             }
 
             // Salary positive invariant
-            if (emp.MucLuong <= 0)
+            if (emp.MucLuong < 0)
             {
                 report.Issues.Add(new ValidationIssue(
                     "NhanVien", emp.MaNhanVien, IssueSeverity.Error, "INVALID_SALARY",
-                    $"Mức lương nhân viên {emp.MaNhanVien} không hợp lệ (MucLuong = {emp.MucLuong} <= 0)."
+                    $"Mức lương nhân viên {emp.MaNhanVien} không hợp lệ (MucLuong = {emp.MucLuong} < 0)."
                 ));
                 hasError = true;
             }

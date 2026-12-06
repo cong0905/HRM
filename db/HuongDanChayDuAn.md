@@ -1,16 +1,57 @@
-# 🚀 HƯỚNG DẪN KHỞI CHẠY & VẬN HÀNH DỰ ÁN HRM SYSTEM (.NET 8)
+# 🚀 HƯỚNG DẪN KHỞI CHẠY & VẬN HÀNH DỰ ÁN HRM SYSTEM (.NET 10)
 *Dành cho lập trình viên mới (Onboarding Developer Guide)*
 
 Chào mừng bạn đến với đội ngũ phát triển dự án **Hệ thống Quản lý Nhân sự (HRM System)**! Dưới đây là ghi chép chi tiết, từng bước một từ khi clone code từ GitHub về cho đến khi ứng dụng chạy thành công trên máy của bạn.
 
 ---
 
-## 🛠️ 1. Chuẩn Bị Môi Trường Hệ Thống
+## Mở ứng dụng HRM trên Windows
+
+Khi máy đã có bản build và cấu hình môi trường dùng chung, mở `run_windows_app.bat` ở thư mục gốc để chạy API, web và ứng dụng WinForms **HRM - Hệ thống Quản lý Nhân sự**. Nếu chỉ cần gỡ lỗi WinForms trong Visual Studio, mở môi trường dùng chung trước rồi chạy F5 khi cửa sổ WinForms đã đóng.
+
+## Mở môi trường HRM dùng chung
+
+Nếu workspace đã có các bản build và cấu hình HTTPS cục bộ, mở **PowerShell 7.4 trở lên** tại thư mục dự án rồi chạy lệnh sau.
+
+    .\tools\Start-HrmShared.ps1
+
+Lệnh lấy cấu hình SQL từ `appsettings.json` của bản WinForms, kiểm tra API và web qua HTTPS rồi mở WinForms. Truy cập web tại https://127.0.0.1:3001/login. Có thể chạy lại lệnh để dùng các tiến trình HRM đang chạy.
+
+Trình duyệt cần tin cậy CA cục bộ của môi trường HTTPS. Lệnh khởi động kiểm tra kết nối bằng CA ở `-TlsCa`. Thiết lập độ tin cậy cho trình duyệt được quản lý trên máy Windows.
+
+Cắm điện thoại đã cho phép USB debugging và thêm `-AndroidUsb` để cài và mở bản APK USB cùng lúc. Xem [hướng dẫn Android](../mobile/README.md).
+
+Các bản build chuẩn bị trên máy nằm dưới `.demo/local-current`. Dùng `-ApiAssembly`, `-WebDist`, `-WindowsDirectory`, `-TlsKey` và `-TlsCa` khi cấu hình của máy dùng đường dẫn khác. API cần cơ sở dữ liệu đã được cập nhật schema. Nhật ký khởi động API và web được lưu trong `.demo/local-current/launcher-<cổng API>-<cổng web>`.
+
+### Nâng cấp cơ sở dữ liệu được tạo bằng tệp SQL cũ
+
+Đường nâng cấp này dành cho cơ sở dữ liệu được tạo bằng `db/docs/HRM_Database.sql` trước khi có lịch sử EF Core. Chạy ở thư mục gốc dự án với Python 3, `sqlcmd`, .NET SDK và tài khoản Windows được phép đọc nguồn, tạo cơ sở dữ liệu đích trên cùng SQL Server.
+
+```powershell
+dotnet tool restore
+python -B scripts/migrate_pure_legacy_sql.py --server . --source HRM_System --target HRM_Windows_Upgraded
+```
+
+Công cụ tạo một cơ sở dữ liệu Windows theo phiên bản mới, chuyển dữ liệu từ 29 bảng và đối soát từng bảng trước khi xác nhận. Mã nhân viên, số tiền 0 đồng và tài khoản Windows được giữ. Nội dung nhận xét hiệu suất được đưa vào trường mới. Xếp hạng, người đánh giá và ghi chú cũ được giữ trong `legacy_archive.HieuSuatNhanVien`.
+
+Dùng một tên đích chưa tồn tại. Nguồn được đọc trong lúc chuyển và cấu hình các ứng dụng được giữ nguyên. Khi dữ liệu nguồn vi phạm ràng buộc của phiên bản mới, công cụ báo lỗi và hoàn tác lần sao chép. Ví dụ, trường ngày trước đây cho phép bỏ trống cần được rà soát nếu phiên bản mới yêu cầu giá trị. Chỉ đổi cấu hình sau khi đã đối soát đích. Để chuẩn bị một bản demo dùng chung với API, dùng tên đích theo dạng `HRM_Desktop_Demo_` và 32 ký tự hex rồi chạy chức năng `share-desktop` của [công cụ chuyển dữ liệu](../ops/migration/Program.cs) với nguồn và đích đều trỏ vào bản demo vừa tạo.
+
+Để diễn tập trên dữ liệu mẫu độc lập, chạy `./scripts/verify_pure_legacy_sql.ps1 -Server . -CheckShared`. Lệnh dựng bản thử từ tệp SQL gốc, kiểm tra dữ liệu sau nâng cấp, xác minh liên kết dữ liệu dùng chung với API, thử một bản ghi không tương thích và dọn các cơ sở dữ liệu do lượt thử tạo.
+
+### Kiểm tra mạng khi vào và ra ca
+
+Màn hình **Mạng chấm công** quản lý các địa chỉ IPv4 và dải IPv4/CIDR trong bảng `dbo.ChinhSach` dùng chung với WinForms. Đặt `AttendanceNetworks__Enforce=true` cho API khi triển khai kiểm tra mạng. API chỉ tạo bản ghi chấm công nếu địa chỉ nguồn thuộc danh sách đang áp dụng. Danh sách trống hoặc chưa có bảng chính sách sẽ chặn thao tác vào và ra ca.
+
+Với kết nối trực tiếp, API dùng địa chỉ nguồn của kết nối. Nếu API nằm sau reverse proxy, khai báo từng địa chỉ của proxy bằng `AttendanceNetworks__TrustedProxies__0`, `AttendanceNetworks__TrustedProxies__1` và các mục tiếp theo. Proxy cần ghi lại địa chỉ của kết nối ở mục cuối của `X-Forwarded-For`. Chỉ khai báo proxy do đơn vị vận hành kiểm soát và giới hạn cổng API để lưu lượng đi qua proxy theo thiết kế triển khai.
+
+Khi truy cập bằng web preview cục bộ hoặc Android qua ADB reverse, API nhìn thấy đường kết nối loopback. Mặc định launcher giữ chế độ kiểm tra mạng API tắt cho luồng chạy thử này. Kiểm thử chính sách mạng bằng một kết nối có địa chỉ nguồn phù hợp với danh sách công ty trước khi bật trong môi trường dùng thật.
+
+## 🛠️ 1. Chuẩn Bị Môi Trường
 
 Trước khi bắt đầu, hãy đảm bảo máy tính của bạn đã cài đặt các công cụ sau:
 
 1.  **Visual Studio 2022** (Phiên bản Community/Professional/Enterprise).
-    *   *Lưu ý:* Khi cài đặt hoặc chỉnh sửa Visual Studio, hãy tích chọn Workload **.NET Desktop Development** (để phát triển WinForms) và **.NET 8.0 Runtime/SDK**.
+    *   *Lưu ý:* Khi cài đặt hoặc chỉnh sửa Visual Studio, hãy tích chọn **.NET Desktop Development** và cài **.NET 10 SDK** theo `global.json`.
 2.  **SQL Server** (Có thể sử dụng SQL Server LocalDB đi kèm với Visual Studio hoặc SQL Server Express / Developer / Enterprise).
     *   Đảm bảo Service của SQL Server đang hoạt động (`Running`).
     *   Cho phép kết nối bằng quyền **Windows Authentication** (hoặc SQL Server Authentication nếu bạn muốn cấu hình riêng).

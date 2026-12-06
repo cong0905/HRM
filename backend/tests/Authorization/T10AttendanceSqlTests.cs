@@ -16,6 +16,7 @@ using HRM.Next.Domain.Personnel;
 using HRM.Next.Infrastructure.Identity;
 using HRM.Next.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -65,6 +66,233 @@ public sealed partial class FoundationSqlTests
         if(late)s.Harness.Clock.Advance(TimeSpan.FromMinutes(90));
         await AttInAsync(s);s.Harness.Clock.Advance(TimeSpan.FromHours(9));
         using var r=await AttPostAsync(s.Harness,s.Worker,"/api/v1/attendance/me/check-out",new{},Guid.NewGuid());return await AttOkAsync(r);
+    }
+
+    [Fact]
+    public async Task Attendance_NetworkRulesShareWindowsPolicyRowsAndRequireAdmin()
+    {
+        await using var scenario = await StartAttendanceAsync();
+        const string route = "/api/v1/attendance/networks";
+        using var admin = await BearerClientAsync(scenario.Harness, scenario.Admin);
+        using var hr = await BearerClientAsync(scenario.Harness, scenario.Hr);
+        using var worker = await BearerClientAsync(scenario.Harness, scenario.Worker);
+        Assert.Equal(new AttendanceNetworkStatus(false, true, null),
+            await worker.GetFromJsonAsync<AttendanceNetworkStatus>("/api/v1/attendance/me/network"));
+        using (var denied = await hr.GetAsync("/api/v1/attendance/me/network"))
+            await ProblemAsync(denied, HttpStatusCode.Forbidden);
+        using (var denied = await hr.GetAsync(route))
+            await ProblemAsync(denied, HttpStatusCode.Forbidden);
+        using (var denied = await hr.PostAsJsonAsync(route, new { rule = "192.0.2.8" }))
+            await ProblemAsync(denied, HttpStatusCode.Forbidden);
+        Assert.False((await admin.GetFromJsonAsync<AttendanceNetworksResponse>(route))!.Available);
+
+        await using var db = sql.CreateContext();
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE dbo.ChinhSach (
+                MaChinhSach int IDENTITY PRIMARY KEY, TenChinhSach nvarchar(200) NOT NULL,
+                LoaiChinhSach nvarchar(max), NoiDung nvarchar(max) NOT NULL, PhamViApDung nvarchar(max),
+                NgayHieuLuc datetime2 NOT NULL, PhienBan int NOT NULL, TrangThai nvarchar(max) NOT NULL,
+                NgayTao datetime2 NOT NULL, NgayCapNhat datetime2 NOT NULL
+            );
+            INSERT dbo.ChinhSach
+                (TenChinhSach, LoaiChinhSach, NoiDung, PhamViApDung, NgayHieuLuc, PhienBan, TrangThai, NgayTao, NgayCapNhat)
+            VALUES (N'Windows fixture', N'ChamCongWhitelist', N'192.0.2.8', N'Mạng từ Windows',
+                SYSDATETIME(), 1, N'Hoạt động', SYSDATETIME(), SYSDATETIME());
+            """);
+        try
+        {
+            var baseline = await admin.GetFromJsonAsync<AttendanceNetworksResponse>(route);
+            Assert.True(baseline!.Available);
+            Assert.Equal("192.0.2.8", Assert.Single(baseline.Rules).Rule);
+            using (var invalid = await admin.PostAsJsonAsync(route, new { rule = "192.0.2.5/33" }))
+                await ProblemAsync(invalid, HttpStatusCode.BadRequest);
+            using (var duplicate = await admin.PostAsJsonAsync(route, new { rule = "192.0.2.8/32" }))
+                Assert.True(duplicate.StatusCode == HttpStatusCode.Conflict, await duplicate.Content.ReadAsStringAsync());
+
+            using var added = await admin.PostAsJsonAsync(route, new { rule = "198.51.100.9/24", note = " Mạng phụ " });
+            Assert.Equal(HttpStatusCode.Created, added.StatusCode);
+            var row = (await added.Content.ReadFromJsonAsync<AttendanceNetwork>())!;
+            Assert.Equal("198.51.100.0/24", row.Rule);
+            Assert.Equal("Mạng phụ", row.Note);
+            Assert.Equal(2, (await admin.GetFromJsonAsync<AttendanceNetworksResponse>(route))!.Rules.Count);
+            using (var denied = await hr.DeleteAsync($"{route}/{row.Id}"))
+                await ProblemAsync(denied, HttpStatusCode.Forbidden);
+            using (var deleted = await admin.DeleteAsync($"{route}/{row.Id}"))
+                Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+            Assert.Equal("Ngừng áp dụng", await db.Database.SqlQuery<string>(
+                $"SELECT TrangThai AS Value FROM dbo.ChinhSach WHERE MaChinhSach = {row.Id}").SingleAsync());
+            Assert.Equal(baseline.Rules, (await admin.GetFromJsonAsync<AttendanceNetworksResponse>(route))!.Rules);
+            Assert.Equal(2, await db.AuditEvents.CountAsync(e => e.EntityName == "AttendanceNetwork"));
+            await VerifyClockNetworkPolicyAsync(scenario, baseline.Rules.Single().Id, row.Id, db);
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE dbo.ChinhSach");
+        }
+    }
+
+    private static async Task VerifyClockNetworkPolicyAsync(AttendanceScenario scenario,
+        int exactRuleId, int inactiveRangeId, HrmDbContext db)
+    {
+        scenario.Harness.Factory.Services.GetRequiredService<IConfiguration>()["AttendanceNetworks:Enforce"] = "true";
+        using var worker = await BearerClientAsync(scenario.Harness, scenario.Worker);
+        var authorization = worker.DefaultRequestHeaders.Authorization!.ToString();
+        var inKey = Guid.NewGuid();
+        var outKey = Guid.NewGuid();
+        async Task<(int Status, JsonElement Body)> Request(string operation, string address, Guid? key = null)
+        {
+            using var body = new MemoryStream("{}"u8.ToArray());
+            var context = await scenario.Harness.Factory.Server.SendAsync(ctx =>
+            {
+                ctx.Connection.RemoteIpAddress = IPAddress.Parse(address);
+                ctx.Request.Method = key is null ? "GET" : "POST";
+                ctx.Request.Scheme = "https";
+                ctx.Request.Path = $"/api/v1/attendance/me/{operation}";
+                if (key.HasValue)
+                {
+                    ctx.Request.ContentType = "application/json";
+                    ctx.Request.ContentLength = body.Length;
+                    ctx.Request.Body = body;
+                    ctx.Request.Headers["Idempotency-Key"] = key.Value.ToString();
+                }
+                ctx.Request.Headers.Authorization = authorization;
+                ctx.Request.Headers["X-Forwarded-For"] = "192.0.2.8";
+            });
+            using var reader = new StreamReader(context.Response.Body);
+            using var response = JsonDocument.Parse(await reader.ReadToEndAsync());
+            return (context.Response.StatusCode, response.RootElement.Clone());
+        }
+        async Task<(int Status, string? Code)> Clock(string operation, string address, Guid key)
+        {
+            var result = await Request(operation, address, key);
+            return (result.Status, result.Body.TryGetProperty("errorCode", out var code) ? code.GetString() : null);
+        }
+        async Task<AttendanceNetworkStatus> Network(string address)
+        {
+            var result = await Request("network", address);
+            Assert.Equal(200, result.Status);
+            return result.Body.Deserialize<AttendanceNetworkStatus>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        }
+
+        Assert.Equal(new AttendanceNetworkStatus(true, false, "attendance.network_not_allowed"), await Network("192.0.2.9"));
+        Assert.Equal(new AttendanceNetworkStatus(true, true, null), await Network("::ffff:192.0.2.8"));
+        Assert.Equal((403, "attendance.network_not_allowed"), await Clock("check-in", "192.0.2.9", inKey));
+        Assert.Empty(await db.AttendanceEvents.ToListAsync());
+        Assert.Equal(200, (await Clock("check-in", "::ffff:192.0.2.8", inKey)).Status);
+        Assert.Equal(200, (await Clock("check-in", "192.0.2.9", inKey)).Status);
+        scenario.Harness.Clock.Advance(TimeSpan.FromHours(9));
+        using var laterWorker = await BearerClientAsync(scenario.Harness, scenario.Worker);
+        authorization = laterWorker.DefaultRequestHeaders.Authorization!.ToString();
+        using var admin = await BearerClientAsync(scenario.Harness, scenario.Admin);
+        Assert.Equal((403, "attendance.network_not_allowed"), await Clock("check-out", "198.51.100.65", outKey));
+        using var deleted = await admin.DeleteAsync($"/api/v1/attendance/networks/{exactRuleId}");
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.Equal(new AttendanceNetworkStatus(true, false, "attendance.network_not_configured"), await Network("192.0.2.8"));
+        Assert.Equal((403, "attendance.network_not_configured"), await Clock("check-out", "192.0.2.8", outKey));
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE dbo.ChinhSach SET TrangThai = N'Hoạt động' WHERE MaChinhSach = {inactiveRangeId}");
+        Assert.Equal(200, (await Clock("check-out", "198.51.100.65", outKey)).Status);
+        Assert.Equal(2, await db.AttendanceEvents.CountAsync());
+    }
+
+    [Fact]
+    public async Task Attendance_TodayShiftUsesBusinessDatePinnedCalendarAndApprovedLeave()
+    {
+        await using var scenario = await StartAttendanceAsync();
+        const string route = "/api/v1/attendance/me/shift";
+        using var worker = await BearerClientAsync(scenario.Harness, scenario.Worker);
+        using var hr = await BearerClientAsync(scenario.Harness, scenario.Hr);
+        using (var denied = await hr.GetAsync(route))
+            await ProblemAsync(denied, HttpStatusCode.Forbidden);
+        var initial = (await worker.GetFromJsonAsync<AttendanceShiftResponse>(route))!;
+        Assert.Equal(new DateOnly(2026, 11, 12), initial.BusinessDate);
+        Assert.Equal(new AttendanceWorkShift(new(8, 30), new(17, 30)), initial.Shift);
+        Assert.False(initial.ApprovedLeave);
+        await AttInAsync(scenario);
+
+        var changed = CalendarMathTests.Definition("T10-CHANGED-SHIFT") with { ShiftStart = new(9, 0), ShiftEnd = new(18, 0) };
+        using (var saved = await hr.PostAsJsonAsync("/api/v1/work-calendars",
+            new CreateCalendarVersionRequest(initial.BusinessDate, changed, "Test changed calendar after check-in")))
+            Assert.Equal(HttpStatusCode.Created, saved.StatusCode);
+        var pinned = (await worker.GetFromJsonAsync<AttendanceShiftResponse>(route))!;
+        Assert.Equal(initial.Shift, pinned.Shift);
+
+        scenario.Harness.Clock.Advance(TimeSpan.FromDays(1));
+        var friday = initial.BusinessDate.AddDays(1);
+        await using var db = sql.CreateContext();
+        db.LeaveRecords.Add(new LeaveRecord
+        {
+            Id = Guid.NewGuid(), EmployeeId = scenario.Profile.Id, StartDate = friday, EndDate = friday,
+            WorkingDays = 1, Status = "Approved", Reason = "Fixture approved day", CreatedAtUtc = scenario.Harness.Clock.GetUtcNow()
+        });
+        await db.SaveChangesAsync();
+        using var fridayWorker = await BearerClientAsync(scenario.Harness, scenario.Worker);
+        var away = (await fridayWorker.GetFromJsonAsync<AttendanceShiftResponse>(route))!;
+        Assert.Equal(new AttendanceWorkShift(new(9, 0), new(18, 0)), away.Shift);
+        Assert.True(away.ApprovedLeave);
+
+        scenario.Harness.Clock.Advance(TimeSpan.FromDays(1));
+        using var saturdayWorker = await BearerClientAsync(scenario.Harness, scenario.Worker);
+        var off = (await saturdayWorker.GetFromJsonAsync<AttendanceShiftResponse>(route))!;
+        Assert.Equal(friday.AddDays(1), off.BusinessDate);
+        Assert.True(off.CalendarConfigured);
+        Assert.Null(off.Shift);
+        Assert.False(off.ApprovedLeave);
+    }
+
+    [Fact]
+    public async Task Attendance_ManualRecord_IsScopedAndReplaySafe_AndVisibleInOwnHistory()
+    {
+        await using var scenario = await StartAttendanceAsync();
+        scenario.Harness.Clock.Advance(TimeSpan.FromHours(10));
+        var route = AttDay(scenario.Profile.Id);
+        var request = new RecordAttendanceRequest(
+            DateTimeOffset.Parse("2026-11-12T08:30:00+07:00"),
+            DateTimeOffset.Parse("2026-11-12T17:30:00+07:00"), "Enter verified missed attendance");
+        using (var denied = await AttPostAsync(scenario.Harness, scenario.OtherHr, route, request, Guid.NewGuid()))
+            await ProblemAsync(denied, HttpStatusCode.Forbidden);
+
+        var key = Guid.NewGuid();
+        using var first = await AttPostAsync(scenario.Harness, scenario.Hr, route, request, key);
+        var recorded = await AttOkAsync(first);
+        Assert.Equal(480m, recorded.EligibleMinutes);
+        Assert.Equal("Corrected", recorded.Status);
+        using var replay = await AttPostAsync(scenario.Harness, scenario.Hr, route, request, key);
+        Assert.Equal(recorded, await AttOkAsync(replay));
+        using (var duplicate = await AttPostAsync(scenario.Harness, scenario.Hr, route, request, Guid.NewGuid()))
+            await ProblemAsync(duplicate, HttpStatusCode.Conflict);
+
+        using var worker = await BearerClientAsync(scenario.Harness, scenario.Worker);
+        using var own = await worker.GetAsync("/api/v1/attendance/me/days/2026-11-12");
+        Assert.Equal(recorded, await AttOkAsync(own));
+        await using var db = sql.CreateContext();
+        Assert.Equal("ManualRecord", (await db.AttendanceEvents.SingleAsync()).Kind);
+    }
+
+    [Fact]
+    public async Task Attendance_OwnHistoryFiltersDatesBeforeCountingAndPaging()
+    {
+        await using var scenario = await StartAttendanceAsync();
+        var first = await AttCompleteAsync(scenario);
+        scenario.Harness.Clock.Advance(TimeSpan.FromHours(15));
+        var second = await AttInAsync(scenario);
+        Assert.NotEqual(first.BusinessDate, second.BusinessDate);
+        using var client = await BearerClientAsync(scenario.Harness, scenario.Worker);
+        const string route = "/api/v1/attendance/me/history";
+        var bounded = await client.GetFromJsonAsync<PagedResult<AttendanceDayResponse>>(
+            route + "?from=2026-11-12&to=2026-11-12&pageSize=1");
+        Assert.NotNull(bounded);
+        Assert.Equal(1L, bounded.TotalCount);
+        Assert.Equal(first.Id, Assert.Single(bounded.Items).Id);
+
+        var lower = await client.GetFromJsonAsync<PagedResult<AttendanceDayResponse>>(route + "?from=2026-11-13");
+        Assert.NotNull(lower);
+        Assert.Equal(second.Id, Assert.Single(lower.Items).Id);
+        var all = await client.GetFromJsonAsync<PagedResult<AttendanceDayResponse>>(route);
+        Assert.NotNull(all);
+        Assert.Equal(2L, all.TotalCount);
+        using var inverted = await client.GetAsync(route + "?from=2026-11-14&to=2026-11-12");
+        await ProblemAsync(inverted, HttpStatusCode.BadRequest);
     }
 
     [Fact]

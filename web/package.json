@@ -17,9 +17,11 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@ant-design/cssinjs": "1.24.0",
     "@ant-design/icons": "5.6.1",
     "@tanstack/react-query": "5.66.0",
     "antd": "5.24.2",
+    "core-js": "^3.51.0",
     "hrm-api-contracts": "file:../contracts",
     "openapi-fetch": "0.17.0",
     "react": "18.3.1",
@@ -44,6 +46,7 @@
     "vitest": "5.1.0"
   },
   "overrides": {
-    "minimatch": "11.0.8"
+    "minimatch": "11.0.10",
+    "cross-spawn": "7.1.1"
   }
 }

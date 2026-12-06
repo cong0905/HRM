@@ -12,6 +12,30 @@ public sealed class EmailOutboxService(
 {
     private readonly EmailOptions _options = options.Value;
 
+    public bool ActivationDeliveryConfigured =>
+        _options.DeliveryMode.Equals("smtp", StringComparison.OrdinalIgnoreCase);
+
+    public async Task QueueActivationAsync(string email, Guid userId, string activationToken, CancellationToken token)
+    {
+        var now = clock.GetUtcNow();
+        var origin = _options.ResetUrlOrigin.TrimEnd('/');
+        var url = $"{origin}/activate?userId={userId}&code={Uri.EscapeDataString(activationToken)}";
+        db.EmailOutboxMessages.Add(new EmailOutboxMessage
+        {
+            Id = Guid.NewGuid(),
+            To = email,
+            Subject = "Kích hoạt tài khoản HRM",
+            Body = $"Mở liên kết sau để kích hoạt tài khoản HRM trong vòng 24 giờ:\r\n{url}",
+            Purpose = "activation",
+            Status = "Queued",
+            MaxAttempts = _options.MaxRetryAttempts,
+            CreatedAtUtc = now,
+            ExpiresAtUtc = now.AddHours(24),
+            IdempotencyKey = $"activation:{userId}"
+        });
+        await db.SaveChangesAsync(token);
+    }
+
     /// <summary>
     /// Enqueues a password reset email into the transactional outbox.
     /// Must be called inside the same DB transaction as the user record change.

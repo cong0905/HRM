@@ -20,7 +20,7 @@ namespace HRM.GUI.Helpers
             {
                 Text = text,
                 Font = new Font("Segoe UI", 16, FontStyle.Bold),
-                ForeColor = Color.FromArgb(30, 60, 120),
+                ForeColor = HrmTheme.Navy,
                 AutoSize = true,
                 Location = location
             };
@@ -99,25 +99,25 @@ namespace HRM.GUI.Helpers
                 ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
                 RowTemplate = new DataGridViewRow { Height = 40 },
                 CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
-                GridColor = Color.FromArgb(230, 230, 230),
+                GridColor = HrmTheme.Line,
                 EnableHeadersVisualStyles = false
             };
 
             dgv.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
             {
-                BackColor = Color.FromArgb(41, 128, 185),
-                ForeColor = Color.White,
+                BackColor = HrmTheme.Tint,
+                ForeColor = HrmTheme.Navy,
                 Font = new Font("Segoe UI Semibold", 10, FontStyle.Bold),
                 Alignment = DataGridViewContentAlignment.MiddleCenter,
-                SelectionBackColor = Color.FromArgb(41, 128, 185)
+                SelectionBackColor = HrmTheme.Tint
             };
 
             dgv.DefaultCellStyle = new DataGridViewCellStyle
             {
                 BackColor = Color.White,
                 ForeColor = Color.FromArgb(60, 60, 60),
-                SelectionBackColor = Color.FromArgb(226, 239, 252),
-                SelectionForeColor = Color.FromArgb(30, 30, 30),
+                SelectionBackColor = HrmTheme.Tint,
+                SelectionForeColor = HrmTheme.Navy,
                 Font = new Font("Segoe UI", 10),
                 Padding = new Padding(5, 0, 5, 0),
                 Alignment = DataGridViewContentAlignment.MiddleLeft
@@ -154,26 +154,26 @@ namespace HRM.GUI.Helpers
                 ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
                 RowTemplate = new DataGridViewRow { Height = 40 },
                 CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
-                GridColor = Color.FromArgb(230, 230, 230),
+                GridColor = HrmTheme.Line,
                 EnableHeadersVisualStyles = false
             };
 
             dgv.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
             {
-                BackColor = Color.FromArgb(41, 128, 185),
-                ForeColor = Color.White,
+                BackColor = HrmTheme.Tint,
+                ForeColor = HrmTheme.Navy,
                 Font = new Font("Segoe UI Semibold", 10, FontStyle.Bold),
                 Alignment = DataGridViewContentAlignment.MiddleCenter,
-                SelectionBackColor = Color.FromArgb(41, 128, 185),
-                SelectionForeColor = Color.White
+                SelectionBackColor = HrmTheme.Tint,
+                SelectionForeColor = HrmTheme.Navy
             };
 
             dgv.DefaultCellStyle = new DataGridViewCellStyle
             {
                 BackColor = Color.White,
                 ForeColor = Color.FromArgb(60, 60, 60),
-                SelectionBackColor = Color.FromArgb(226, 239, 252),
-                SelectionForeColor = Color.FromArgb(30, 30, 30),
+                SelectionBackColor = HrmTheme.Tint,
+                SelectionForeColor = HrmTheme.Navy,
                 Font = new Font("Segoe UI", 10),
                 Padding = new Padding(5, 0, 5, 0),
                 Alignment = DataGridViewContentAlignment.MiddleLeft
@@ -228,6 +228,7 @@ namespace HRM.GUI.Helpers
                         break;
                     case "NgayChamCong":
                         col.HeaderText = "Ngày"; col.DisplayIndex = 4;
+                        col.MinimumWidth = 103;
                         col.DefaultCellStyle.Format = "dd/MM/yyyy";
                         break;
                     case "GioVao":
@@ -246,6 +247,7 @@ namespace HRM.GUI.Helpers
                         break;
                     case "TrangThai":
                         col.HeaderText = "Trạng Thái"; col.DisplayIndex = 9;
+                        col.MinimumWidth = 115;
                         break;
                     case "GhiChu":
                         col.HeaderText = "Ghi chú"; col.DisplayIndex = 10;
@@ -263,10 +265,11 @@ namespace HRM.GUI.Helpers
                         break;
                 }
             }
+            SetPrimaryColumns(dgv, ["MaNV", "TenNhanVien", "NgayChamCong", "GioVao", "GioRa", "TrangThai"]);
         }
 
         /// <summary>Cấu hình cột cho lưới Đơn nghỉ phép.</summary>
-        public static void ApplyDonNghiPhepGridColumns(DataGridView dgv)
+        public static void ApplyDonNghiPhepGridColumns(DataGridView dgv, bool personal = false)
         {
             foreach (DataGridViewColumn col in dgv.Columns)
             {
@@ -291,18 +294,21 @@ namespace HRM.GUI.Helpers
                         break;
                     case "TenLoaiPhep":
                         col.HeaderText = "Loại Phép"; col.DisplayIndex = 4;
+                        col.MinimumWidth = 106;
                         break;
                     case "NgayBatDau":
                         col.HeaderText = "Từ Ngày"; col.DisplayIndex = 5;
+                        col.MinimumWidth = 103;
                         col.DefaultCellStyle.Format = "dd/MM/yyyy";
                         break;
                     case "NgayKetThuc":
                         col.HeaderText = "Đến Ngày"; col.DisplayIndex = 6;
+                        col.MinimumWidth = 103;
                         col.DefaultCellStyle.Format = "dd/MM/yyyy";
                         break;
                     case "SoNgayNghi":
                         col.HeaderText = "Số Ngày"; col.DisplayIndex = 7;
-                        col.DefaultCellStyle.Format = "F0";
+                        col.DefaultCellStyle.Format = "0.##";
                         col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleLeft;
                         break;
                     case "LyDo":
@@ -313,6 +319,7 @@ namespace HRM.GUI.Helpers
                         break;
                     case "TrangThai":
                         col.HeaderText = "Trạng Thái"; col.DisplayIndex = 9;
+                        col.MinimumWidth = 110;
                         break;
                     case "TenNguoiDuyet":
                         col.HeaderText = "Người Duyệt"; col.DisplayIndex = 10;
@@ -321,7 +328,30 @@ namespace HRM.GUI.Helpers
                         col.HeaderText = "Ngày tạo"; col.DisplayIndex = 11;
                         col.DefaultCellStyle.Format = "dd/MM/yyyy HH:mm";
                         break;
+                    case "PhanHoi":
+                        col.HeaderText = "Phản hồi / Lý do hủy";
+                        col.MinimumWidth = 180;
+                        break;
                 }
+            }
+            if (personal)
+            {
+                string[] columns = ["NgayBatDau", "NgayKetThuc", "SoNgayNghi", "TenLoaiPhep", "TrangThai", "LyDo"];
+                foreach (DataGridViewColumn col in dgv.Columns)
+                    col.Visible = columns.Contains(col.DataPropertyName);
+                SetPrimaryColumns(dgv, columns);
+                return;
+            }
+            SetPrimaryColumns(dgv, ["MaNV", "TenNhanVien", "NgayBatDau", "NgayKetThuc", "TrangThai", "TenLoaiPhep", "PhanHoi"]);
+        }
+
+        private static void SetPrimaryColumns(DataGridView grid, string[] names)
+        {
+            for (var index = 0; index < names.Length; index++)
+            {
+                var column = grid.Columns.Cast<DataGridViewColumn>()
+                    .FirstOrDefault(candidate => candidate.DataPropertyName == names[index]);
+                if (column is not null) column.DisplayIndex = index;
             }
         }
 

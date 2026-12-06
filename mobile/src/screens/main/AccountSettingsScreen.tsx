@@ -1,5 +1,6 @@
 import React from "react";
-import { View, Text, StyleSheet, ScrollView, Alert } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { View, Text, StyleSheet, ScrollView, Alert, Pressable } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Header } from "../../components/Header";
 import { Button } from "../../components/Button";
@@ -13,6 +14,13 @@ export interface AccountSettingsScreenProps {
   onNavigateProfile?: () => void;
 }
 
+const roleLabels: Record<string, string> = {
+  SystemAdmin: "Quản trị viên",
+  HR: "Nhân sự",
+  Payroll: "Phụ trách lương",
+  Employee: "Nhân viên",
+};
+
 export const AccountSettingsScreen: React.FC<AccountSettingsScreenProps> = ({
   onNavigateChangePassword,
   onNavigateProfile,
@@ -22,7 +30,7 @@ export const AccountSettingsScreen: React.FC<AccountSettingsScreenProps> = ({
   const handleLogoutPress = () => {
     Alert.alert(
       "Xác nhận đăng xuất",
-      "Bạn có chắc chắn muốn đăng xuất khỏi ứng dụng? Mọi phiên làm việc trên thiết bị sẽ được xóa sạch.",
+      "Bạn sẽ cần đăng nhập lại trên thiết bị này.",
       [
         { text: "Hủy", style: "cancel" },
         {
@@ -41,59 +49,42 @@ export const AccountSettingsScreen: React.FC<AccountSettingsScreenProps> = ({
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
       <Header title="Tài khoản" />
       <ScrollView contentContainerStyle={styles.scrollContent}>
         {/* Thông tin tài khoản */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle} allowFontScaling={true}>
-            Thông tin định danh
-          </Text>
-          <Text style={styles.usernameText} allowFontScaling={true}>
-            {user?.username || "Chưa xác định"}
-          </Text>
-
-          {user?.roles && user.roles.length > 0 && (
-            <View style={styles.rolesRow}>
-              {user.roles.map((role) => (
-                <View key={role} style={styles.roleBadge}>
-                  <Text style={styles.roleText} allowFontScaling={true}>
-                    {role}
-                  </Text>
-                </View>
-              ))}
+          <View style={styles.identity}>
+            <View style={styles.avatar}><Ionicons name="person-outline" size={25} color={colors.primary} /></View>
+            <View style={styles.identityText}>
+              <Text style={styles.usernameText}>{user?.username || "Tài khoản của bạn"}</Text>
+              {user?.roles.length ? <Text style={styles.roleText}>{user.roles.map(role => roleLabels[role] ?? role).join(" · ")}</Text> : null}
             </View>
-          )}
-
-          {onNavigateProfile && (
-            <Button
-              title="Xem hồ sơ nhân viên chi tiết"
-              variant="secondary"
-              onPress={onNavigateProfile}
-              style={{ marginTop: spacing.sm }}
-            />
-          )}
-
-          <Button
-            title="Đổi mật khẩu tài khoản"
-            variant="secondary"
-            onPress={onNavigateChangePassword}
-            style={styles.changePassButton}
-          />
+          </View>
+          {onNavigateProfile && <Pressable accessibilityRole="button" onPress={onNavigateProfile}
+            style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+            <Ionicons name="id-card-outline" size={22} color={colors.primary} />
+            <Text style={styles.rowLabel}>Hồ sơ cá nhân</Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+          </Pressable>}
+          <Pressable accessibilityRole="button" onPress={onNavigateChangePassword}
+            style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+            <Ionicons name="lock-closed-outline" size={22} color={colors.primary} />
+            <Text style={styles.rowLabel}>Đổi mật khẩu</Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+          </Pressable>
         </View>
 
         {/* Hành động Đăng xuất */}
         <View style={styles.logoutContainer}>
           <Button
-            title="Đăng xuất khỏi thiết bị"
-            variant="danger"
+            title="Đăng xuất"
+            variant="secondary"
+            textStyle={{ color: colors.error }}
             onPress={handleLogoutPress}
             loading={isLoading}
             disabled={isLoading}
           />
-          <Text style={styles.logoutHelper} allowFontScaling={true}>
-            Thao tác đăng xuất sẽ che toàn bộ dữ liệu, hủy phiên trên máy chủ và xóa sạch thông tin đăng nhập trên thiết bị.
-          </Text>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -106,69 +97,28 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   scrollContent: {
-    padding: spacing.lg,
+    padding: 20,
   },
   card: {
     backgroundColor: colors.surface,
-    padding: spacing.lg,
-    borderRadius: spacing.radiusSm,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: colors.border,
     marginBottom: spacing.md,
+    overflow: "hidden",
   },
-  cardTitle: {
-    ...typography.h3,
-    color: colors.textPrimary,
-    marginBottom: spacing.sm,
-  },
+  identity: { flexDirection: "row", alignItems: "center", gap: 12, padding: 16 },
+  identityText: { flex: 1, gap: 3 },
+  avatar: { width: 52, height: 52, alignItems: "center", justifyContent: "center", borderRadius: 16, backgroundColor: colors.primaryLight },
   usernameText: {
     ...typography.h2,
-    color: colors.primary,
-    marginBottom: 2,
+    color: colors.navigation,
   },
-  captionText: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    marginBottom: spacing.md,
-  },
-  rolesRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing.xs,
-    marginBottom: spacing.md,
-  },
-  roleBadge: {
-    backgroundColor: colors.primaryLight,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderRadius: spacing.radiusSm,
-  },
-  roleText: {
-    ...typography.captionMedium,
-    color: colors.primary,
-  },
-  changePassButton: {
-    marginTop: spacing.xs,
-  },
-  permList: {
-    gap: spacing.xs,
-  },
-  permItem: {
-    paddingVertical: 2,
-  },
-  permText: {
-    ...typography.caption,
-    color: colors.textPrimary,
-    fontSize: 13,
-  },
+  roleText: { ...typography.caption, color: colors.textSecondary },
+  row: { flexDirection: "row", alignItems: "center", minHeight: 56, gap: 12, padding: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  rowLabel: { flex: 1, ...typography.bodyMedium, color: colors.navigation },
+  pressed: { backgroundColor: colors.primaryLight },
   logoutContainer: {
     marginTop: spacing.md,
-  },
-  logoutHelper: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    textAlign: "center",
-    marginTop: spacing.sm,
-    lineHeight: 18,
   },
 });

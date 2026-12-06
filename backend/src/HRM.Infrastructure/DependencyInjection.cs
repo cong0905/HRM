@@ -35,13 +35,18 @@ public static class DependencyInjection
                 .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
         });
         services.AddScoped<IPayrollReadService, PayrollReadService>();
+        services.AddScoped<IDesktopPayrollArchive, DesktopPayrollArchive>();
+        services.AddScoped<IAttendanceNetworks, DesktopAttendanceNetworks>();
         services.AddScoped<IPayrollWorkflowService, PayrollWorkflowService>();
         services.AddScoped<IPayrollCalculationService, PayrollCalculationService>();
+        services.AddScoped<SalaryHistoryWriter>();
         services.AddScoped<IAttendanceService, AttendanceService>();
         services.AddScoped<BusinessClock>();
         services.AddScoped<IWorkCalendarService, WorkCalendarService>();
         services.AddScoped<ILeaveService, LeaveService>();
         services.AddScoped<DepartmentStore>();
+        services.AddScoped<DesktopDepartmentProjection>();
+        services.AddScoped<DesktopEmployeeProjection>();
         services.AddScoped<IDepartmentQueries>(provider => provider.GetRequiredService<DepartmentStore>());
         services.AddScoped<IDepartmentRepository>(provider => provider.GetRequiredService<DepartmentStore>());
         services.AddScoped<IAuditRepository, AuditRepository>();

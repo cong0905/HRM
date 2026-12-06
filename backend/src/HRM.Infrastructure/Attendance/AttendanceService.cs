@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -21,7 +22,8 @@ public sealed class AttendanceService(
     ISecurityContext security,
     IWorkCalendarService calendars,
     BusinessClock clock,
-    IAuditRepository audit) : IAttendanceService
+    IAuditRepository audit,
+    IAttendanceNetworks networks) : IAttendanceService
 {
     private static bool TryParseUuidV4(string? raw, out Guid guid)
     {
@@ -96,6 +98,35 @@ public sealed class AttendanceService(
             Payload = AuditMasker.MaskObject(payload)
         }, token);
 
+    public async Task<AttendanceShiftResponse> GetOwnShiftAsync(CancellationToken token)
+    {
+        var now = clock.Now();
+        var day = now.BusinessDate;
+        var employeeId = await security.GetEmployeeIdAsync(token);
+        var pinned = employeeId.HasValue ? await db.AttendanceSummaries.AsNoTracking()
+            .Where(row => row.EmployeeId == employeeId.Value && row.BusinessDate == day)
+            .Select(row => row.CalendarDefinitionJson).SingleOrDefaultAsync(token) : null;
+        WorkCalendarDefinition definition;
+        if (pinned is not null)
+        {
+            definition = JsonSerializer.Deserialize<WorkCalendarDefinition>(pinned)
+                ?? throw new DomainRuleException("calendar.invalid_definition", "Stored attendance calendar is unavailable.");
+        }
+        else
+        {
+            try { definition = (await calendars.DayAsync(day, token)).Definition; }
+            catch (DomainRuleException ex) when (ex.Code == "calendar.not_configured")
+            {
+                return new(day, now.ServerTimeUtc, false, null, false);
+            }
+        }
+
+        if (CalendarMath.StandardMinutes(definition, day) == 0m)
+            return new(day, now.ServerTimeUtc, true, null, false);
+        var approvedLeave = employeeId.HasValue && await WorkLeaveInvariant.HasApprovedLeaveAsync(db, employeeId.Value, day, token);
+        return new(day, now.ServerTimeUtc, true, new(definition.ShiftStart, definition.ShiftEnd), approvedLeave);
+    }
+
     public async Task<AttendanceDayResponse?> GetOwnDayAsync(DateOnly? day, CancellationToken token)
     {
         if (!security.IsAuthenticated || !security.CurrentUserId.HasValue)
@@ -135,7 +166,8 @@ public sealed class AttendanceService(
             rowVersionStr);
     }
 
-    public async Task<PagedResult<AttendanceDayResponse>> GetOwnHistoryAsync(int page, int pageSize, CancellationToken token)
+    public async Task<PagedResult<AttendanceDayResponse>> GetOwnHistoryAsync(int page, int pageSize,
+        DateOnly? from, DateOnly? to, CancellationToken token)
     {
         if (!security.IsAuthenticated || !security.CurrentUserId.HasValue)
             throw new AttendanceAccessDeniedException("authorization.unauthenticated");
@@ -147,7 +179,7 @@ public sealed class AttendanceService(
         var pageRequest = PageRequest.Create(page, pageSize);
 
         var query = db.AttendanceSummaries.AsNoTracking().Where(s => s.EmployeeId == employeeId.Value);
-        return await ReadHistoryAsync(query, pageRequest, token);
+        return await ReadHistoryAsync(FilterDates(query, from, to), pageRequest, token);
     }
 
     public async Task<PagedResult<AttendanceDayResponse>> ListAsync(Guid? employeeId, DateOnly? from, DateOnly? to,
@@ -157,9 +189,7 @@ public sealed class AttendanceService(
             throw new AttendanceAccessDeniedException("authorization.unauthenticated");
         if (!security.HasPermission(HrmPermissions.AttendanceReadAll))
             throw new AttendanceAccessDeniedException("authorization.forbidden");
-        if (from.HasValue && to.HasValue && from > to)
-            throw new RequestValidationException("attendance.invalid_date_range", "From date must not follow to date.");
-        var query = db.AttendanceSummaries.AsNoTracking();
+        var query = FilterDates(db.AttendanceSummaries.AsNoTracking(), from, to);
         // Match the existing single-record read policy, including company-wide Payroll read.
         if (!security.HasPermission(HrmPermissions.PayrollReadAll))
         {
@@ -169,8 +199,6 @@ public sealed class AttendanceService(
             query = query.Where(s => assignedIds.Contains(s.EmployeeId));
         }
         if (employeeId.HasValue) query = query.Where(s => s.EmployeeId == employeeId.Value);
-        if (from.HasValue) query = query.Where(s => s.BusinessDate >= from.Value);
-        if (to.HasValue) query = query.Where(s => s.BusinessDate <= to.Value);
         var today = clock.Now().BusinessDate;
         query = status switch
         {
@@ -183,6 +211,16 @@ public sealed class AttendanceService(
             _ => throw new RequestValidationException("attendance.invalid_status", "Unsupported attendance status.")
         };
         return await ReadHistoryAsync(query, PageRequest.Create(page, pageSize), token);
+    }
+
+    private static IQueryable<HRM.Next.Domain.Attendance.AttendanceSummary> FilterDates(
+        IQueryable<HRM.Next.Domain.Attendance.AttendanceSummary> query, DateOnly? from, DateOnly? to)
+    {
+        if (from.HasValue && to.HasValue && from > to)
+            throw new RequestValidationException("attendance.invalid_date_range", "From date must not follow to date.");
+        if (from.HasValue) query = query.Where(s => s.BusinessDate >= from.Value);
+        if (to.HasValue) query = query.Where(s => s.BusinessDate <= to.Value);
+        return query;
     }
 
     private async Task<PagedResult<AttendanceDayResponse>> ReadHistoryAsync(IQueryable<HRM.Next.Domain.Attendance.AttendanceSummary> source,
@@ -243,7 +281,7 @@ public sealed class AttendanceService(
         {
             var isAssigned = await db.HrEmployeeAssignments.AsNoTracking()
                 .AnyAsync(a => a.HrUserId == security.CurrentUserId.Value && a.EmployeeId == employeeId, token);
-            if (!isAssigned)
+            if (!isAssigned && !security.HasPermission(HrmPermissions.DesktopAdminAccess))
                 throw new AttendanceAccessDeniedException("authorization.scope_forbidden");
         }
         else
@@ -284,7 +322,7 @@ public sealed class AttendanceService(
             rowVersionStr);
     }
 
-    public async Task<AttendanceDayResponse> CheckInAsync(AttendanceCommandRequest request, string key, CancellationToken token)
+    public async Task<AttendanceDayResponse> CheckInAsync(AttendanceCommandRequest request, string key, IPAddress? address, CancellationToken token)
     {
         if (!security.IsAuthenticated || !security.CurrentUserId.HasValue)
             throw new AttendanceAccessDeniedException("authorization.unauthenticated");
@@ -338,6 +376,7 @@ public sealed class AttendanceService(
             throw new ResourceConflictException("idempotency.payload_mismatch", "The idempotency key has already been used with a different request payload.");
         }
 
+        await networks.EnsureClockAllowedAsync(address, token);
         var nowTime = clock.Now();
         var serverNow = nowTime.ServerTimeUtc;
         var today = nowTime.BusinessDate;
@@ -442,7 +481,7 @@ public sealed class AttendanceService(
         return response;
     }
 
-    public async Task<AttendanceDayResponse> CheckOutAsync(AttendanceCommandRequest request, string key, CancellationToken token)
+    public async Task<AttendanceDayResponse> CheckOutAsync(AttendanceCommandRequest request, string key, IPAddress? address, CancellationToken token)
     {
         if (!security.IsAuthenticated || !security.CurrentUserId.HasValue)
             throw new AttendanceAccessDeniedException("authorization.unauthenticated");
@@ -496,6 +535,7 @@ public sealed class AttendanceService(
             throw new ResourceConflictException("idempotency.payload_mismatch", "The idempotency key has already been used with a different request payload.");
         }
 
+        await networks.EnsureClockAllowedAsync(address, token);
         var nowTime = clock.Now();
         var serverNow = nowTime.ServerTimeUtc;
         var today = nowTime.BusinessDate;
@@ -607,11 +647,27 @@ public sealed class AttendanceService(
         return response;
     }
 
-    public async Task<AttendanceDayResponse> AdjustAsync(
+    public Task<AttendanceDayResponse> AdjustAsync(
         Guid employeeId,
         DateOnly day,
         AdjustAttendanceRequest request,
         string key,
+        CancellationToken token) =>
+        SaveManagedDayAsync(employeeId, day, request.CheckInUtc, request.CheckOutUtc, request.Reason,
+            request.RowVersion, false, key, token);
+
+    public Task<AttendanceDayResponse> RecordAsync(
+        Guid employeeId,
+        DateOnly day,
+        RecordAttendanceRequest request,
+        string key,
+        CancellationToken token) =>
+        SaveManagedDayAsync(employeeId, day, request.CheckInUtc, request.CheckOutUtc, request.Reason,
+            null, true, key, token);
+
+    private async Task<AttendanceDayResponse> SaveManagedDayAsync(
+        Guid employeeId, DateOnly day, DateTimeOffset checkInUtc, DateTimeOffset? checkOutUtc,
+        string reason, string? rowVersion, bool create, string key,
         CancellationToken token)
     {
         if (!security.IsAuthenticated || !security.CurrentUserId.HasValue)
@@ -626,25 +682,26 @@ public sealed class AttendanceService(
 
         var isAssigned = await db.HrEmployeeAssignments.AsNoTracking()
             .AnyAsync(a => a.HrUserId == security.CurrentUserId.Value && a.EmployeeId == employeeId, token);
-        if (!isAssigned)
+        if (!isAssigned && !security.HasPermission(HrmPermissions.DesktopAdminAccess))
             throw new AttendanceAccessDeniedException("authorization.scope_forbidden");
 
         if (!TryParseUuidV4(key, out var keyGuid))
             throw new RequestValidationException("idempotency.invalid_key", "A valid UUIDv4 Idempotency-Key is required.");
 
-        if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length < 10)
+        if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 10)
             throw new RequestValidationException("attendance.reason_required", "Reason must be at least 10 characters.");
 
-        var expectedVersion = ValidateRowVersion(request.RowVersion);
+        var expectedVersion = create ? null : ValidateRowVersion(rowVersion);
+        var operation = create ? "Record" : "Adjust";
 
         var canonical = JsonSerializer.Serialize(new
         {
             employeeId,
             day = day.ToString("yyyy-MM-dd"),
-            checkInUtc = request.CheckInUtc.ToUniversalTime(),
-            checkOutUtc = request.CheckOutUtc?.ToUniversalTime(),
-            reason = request.Reason.Trim(),
-            rowVersion = request.RowVersion.Trim()
+            checkInUtc = checkInUtc.ToUniversalTime(),
+            checkOutUtc = checkOutUtc?.ToUniversalTime(),
+            reason = reason.Trim(),
+            rowVersion = rowVersion?.Trim()
         });
         var requestHash = ComputeSha256Hex(canonical);
 
@@ -668,7 +725,7 @@ public sealed class AttendanceService(
             throw new AttendanceNotFoundException("employee.not_found");
 
         var idemp = await db.AttendanceIdempotencyRecords
-            .SingleOrDefaultAsync(r => r.UserId == security.CurrentUserId.Value && r.Operation == "Adjust" && r.Key == keyGuid, token);
+            .SingleOrDefaultAsync(r => r.UserId == security.CurrentUserId.Value && r.Operation == operation && r.Key == keyGuid, token);
         if (idemp is not null)
         {
             if (idemp.RequestHash == requestHash)
@@ -697,88 +754,104 @@ public sealed class AttendanceService(
 
         var summary = await db.AttendanceSummaries.AsTracking()
             .SingleOrDefaultAsync(s => s.EmployeeId == employeeId && s.BusinessDate == day, token);
-        if (summary is null)
+        if (summary is null && !create)
             throw new AttendanceNotFoundException("attendance.not_found");
+        if (summary is not null)
+        {
+            if (create)
+                throw new ResourceConflictException("attendance.already_exists", "An attendance record already exists for this day.");
+            if (summary.RowVersion is { Length: > 0 } && !expectedVersion!.SequenceEqual(summary.RowVersion))
+                throw new ResourceConflictException("resource.conflict", "Concurrency conflict: record has been modified.");
+            if (await db.AttendanceOvertimeEntries.AsNoTracking().AnyAsync(ot => ot.AttendanceId == summary.Id, token))
+                throw new ResourceConflictException("attendance.ot_already_confirmed", "Cannot adjust attendance record with confirmed overtime.");
+        }
 
-        if (summary.RowVersion is { Length: > 0 } && !expectedVersion.SequenceEqual(summary.RowVersion))
-            throw new ResourceConflictException("resource.conflict", "Concurrency conflict: record has been modified.");
-
-        var hasConfirmedOt = await db.AttendanceOvertimeEntries.AsNoTracking()
-            .AnyAsync(ot => ot.AttendanceId == summary.Id, token);
-        if (hasConfirmedOt)
-            throw new ResourceConflictException("attendance.ot_already_confirmed", "Cannot adjust attendance record with confirmed overtime.");
-
-        if (CalendarMath.BusinessDate(request.CheckInUtc) != day)
+        if (CalendarMath.BusinessDate(checkInUtc) != day)
             throw new DomainRuleException("calendar.business_date_mismatch", "Check-in instant must belong to the route business date.");
 
-        if (request.CheckOutUtc.HasValue && CalendarMath.BusinessDate(request.CheckOutUtc.Value) != day)
+        if (checkOutUtc.HasValue && CalendarMath.BusinessDate(checkOutUtc.Value) != day)
             throw new DomainRuleException("calendar.business_date_mismatch", "Check-out instant must belong to the route business date.");
 
-        if (request.CheckInUtc > serverNow || (request.CheckOutUtc.HasValue && request.CheckOutUtc.Value > serverNow))
+        if (checkInUtc > serverNow || checkOutUtc > serverNow)
             throw new DomainRuleException("attendance.future_instant", "Check-in and check-out instants cannot be in the future.");
 
-        if (request.CheckOutUtc.HasValue && request.CheckOutUtc.Value < request.CheckInUtc)
+        if (checkOutUtc < checkInUtc)
             throw new DomainRuleException("calendar.invalid_interval", "Check-out cannot precede check-in.");
 
-        var definition = JsonSerializer.Deserialize<WorkCalendarDefinition>(summary.CalendarDefinitionJson)
-            ?? throw new DomainRuleException("calendar.invalid_definition", "Stored calendar definition is unavailable.");
+        var beforeCheckIn = summary?.CheckInUtc;
+        var beforeCheckOut = summary?.CheckOutUtc;
+        var beforeEligible = summary?.EligibleMinutes;
+        WorkCalendarDefinition definition;
+        if (summary is null)
+        {
+            var calDay = await calendars.DayAsync(day, token);
+            definition = calDay.Definition;
+            summary = new AttendanceSummary
+            {
+                Id = Guid.NewGuid(), EmployeeId = employeeId, BusinessDate = day,
+                CalendarVersionId = calDay.VersionId, CalendarDefinitionJson = JsonSerializer.Serialize(definition)
+            };
+            db.AttendanceSummaries.Add(summary);
+        }
+        else
+        {
+            definition = JsonSerializer.Deserialize<WorkCalendarDefinition>(summary.CalendarDefinitionJson)
+                ?? throw new DomainRuleException("calendar.invalid_definition", "Stored calendar definition is unavailable.");
+            db.Entry(summary).Property(s => s.RowVersion).OriginalValue = expectedVersion!;
+            db.Entry(summary).Property(s => s.UpdatedAtUtc).IsModified = true;
+        }
 
-        var metrics = AttendanceMath.Calculate(definition, day, request.CheckInUtc, request.CheckOutUtc);
-        await WorkLeaveInvariant.EnsureAttendanceAsync(db, employeeId, day, metrics.EligibleMinutes, request.CheckOutUtc.HasValue, CalendarMath.StandardMinutes(definition, day), false, token);
+        var metrics = AttendanceMath.Calculate(definition, day, checkInUtc, checkOutUtc);
+        await WorkLeaveInvariant.EnsureAttendanceAsync(db, employeeId, day, metrics.EligibleMinutes, checkOutUtc.HasValue, CalendarMath.StandardMinutes(definition, day), false, token);
 
-        var beforeCheckIn = summary.CheckInUtc;
-        var beforeCheckOut = summary.CheckOutUtc;
-        var beforeEligible = summary.EligibleMinutes;
-
-        summary.CheckInUtc = request.CheckInUtc;
-        summary.CheckOutUtc = request.CheckOutUtc;
+        summary.CheckInUtc = checkInUtc;
+        summary.CheckOutUtc = checkOutUtc;
         summary.EligibleMinutes = metrics.EligibleMinutes;
         summary.LateMinutes = metrics.LateMinutes;
         summary.EarlyLeaveMinutes = metrics.EarlyLeaveMinutes;
         summary.Phase = "Corrected";
         summary.UpdatedAtUtc = serverNow;
 
-        db.Entry(summary).Property(s => s.RowVersion).OriginalValue = expectedVersion;
-        db.Entry(summary).Property(s => s.UpdatedAtUtc).IsModified = true;
-
-        var sanitizedReason = AuditMasker.SanitizeFreeText(request.Reason.Trim());
-        var auditLog = new AttendanceAuditLog
+        var sanitizedReason = AuditMasker.SanitizeFreeText(reason.Trim());
+        if (!create)
         {
-            Id = Guid.NewGuid(),
-            AttendanceId = summary.Id,
-            ActorId = security.CurrentUserId.Value,
-            Reason = sanitizedReason,
-            RecordedAtUtc = serverNow,
-            BeforeCheckInUtc = beforeCheckIn,
-            BeforeCheckOutUtc = beforeCheckOut,
-            AfterCheckInUtc = request.CheckInUtc,
-            AfterCheckOutUtc = request.CheckOutUtc,
-            BeforeEligibleMinutes = beforeEligible,
-            AfterEligibleMinutes = metrics.EligibleMinutes
-        };
-        db.AttendanceAuditLogs.Add(auditLog);
+            db.AttendanceAuditLogs.Add(new AttendanceAuditLog
+            {
+                Id = Guid.NewGuid(),
+                AttendanceId = summary.Id,
+                ActorId = security.CurrentUserId.Value,
+                Reason = sanitizedReason,
+                RecordedAtUtc = serverNow,
+                BeforeCheckInUtc = beforeCheckIn!.Value,
+                BeforeCheckOutUtc = beforeCheckOut,
+                AfterCheckInUtc = checkInUtc,
+                AfterCheckOutUtc = checkOutUtc,
+                BeforeEligibleMinutes = beforeEligible!.Value,
+                AfterEligibleMinutes = metrics.EligibleMinutes
+            });
+        }
 
         var evt = new AttendanceEvent
         {
             Id = Guid.NewGuid(),
             AttendanceId = summary.Id,
             ActorId = security.CurrentUserId.Value,
-            Kind = "Adjustment",
+            Kind = create ? "ManualRecord" : "Adjustment",
             OccurredAtUtc = serverNow,
-            EffectiveCheckInUtc = request.CheckInUtc,
-            EffectiveCheckOutUtc = request.CheckOutUtc
+            EffectiveCheckInUtc = checkInUtc,
+            EffectiveCheckOutUtc = checkOutUtc
         };
         db.AttendanceEvents.Add(evt);
 
-        await RecordAuditEventAsync("attendance.adjusted", summary.Id, sanitizedReason, new
+        await RecordAuditEventAsync(create ? "attendance.recorded" : "attendance.adjusted", summary.Id, sanitizedReason, new
         {
             attendanceId = summary.Id,
             employeeId,
             businessDate = day,
             beforeCheckInUtc = beforeCheckIn,
             beforeCheckOutUtc = beforeCheckOut,
-            afterCheckInUtc = request.CheckInUtc,
-            afterCheckOutUtc = request.CheckOutUtc,
+            afterCheckInUtc = checkInUtc,
+            afterCheckOutUtc = checkOutUtc,
             beforeEligibleMinutes = beforeEligible,
             afterEligibleMinutes = metrics.EligibleMinutes
         }, serverNow, token);
@@ -815,7 +888,7 @@ public sealed class AttendanceService(
         {
             Id = Guid.NewGuid(),
             UserId = security.CurrentUserId.Value,
-            Operation = "Adjust",
+            Operation = operation,
             Key = keyGuid,
             RequestHash = requestHash,
             ResponseJson = JsonSerializer.Serialize(response),
@@ -847,7 +920,7 @@ public sealed class AttendanceService(
 
         var isAssigned = await db.HrEmployeeAssignments.AsNoTracking()
             .AnyAsync(a => a.HrUserId == security.CurrentUserId.Value && a.EmployeeId == employeeId, token);
-        if (!isAssigned)
+        if (!isAssigned && !security.HasPermission(HrmPermissions.DesktopAdminAccess))
             throw new AttendanceAccessDeniedException("authorization.scope_forbidden");
 
         if (!TryParseUuidV4(key, out var keyGuid))

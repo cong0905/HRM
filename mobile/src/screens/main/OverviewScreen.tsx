@@ -1,55 +1,75 @@
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { WorkforceOverview } from "./WorkforceOverview";
 import React, { useEffect, useState, useCallback } from "react";
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
-  TouchableOpacity,
+  Pressable,
   ActivityIndicator,
   RefreshControl,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "../../context/AuthContext";
 import { colors } from "../../theme/colors";
-import { spacing } from "../../theme/spacing";
-import { typography } from "../../theme/typography";
-import { getOwnTodayAttendance, checkIn, checkOut } from "../../api/attendance";
+import { getAttendanceShift, getOwnTodayAttendance, checkIn, checkOut } from "../../api/attendance";
 import { getMyProfile } from "../../api/profile";
-import { getFriendlyErrorMessage } from "../../api/errors";
+import { ApiClientError, getFriendlyErrorMessage } from "../../api/errors";
 import { generateIdempotencyKey } from "../../utils/uuid";
-import type { AttendanceDayResponse, EmployeeProfileResponse } from "../../api/types";
+import type { AttendanceDayResponse, AttendanceShiftResponse, EmployeeProfileResponse } from "../../api/types";
+import { AttendanceNetworkNotice, useAttendanceNetwork } from "../../components/AttendanceNetworkNotice";
+import { AttendanceShiftNotice } from "../../components/AttendanceShiftNotice";
+import { teamLeaveModule } from "../../navigation/workspaceModules";
+
+type HomeDestination = "attendance" | "leaves" | "payroll" | "profile" | "modules" | "account";
 
 interface OverviewScreenProps {
-  onNavigateTab?: (tabKey: string) => void;
+  onOpenModule: (path: string) => void;
+  onNavigateTab: (tabKey: HomeDestination) => void;
 }
 
-export const OverviewScreen: React.FC<OverviewScreenProps> = ({ onNavigateTab }) => {
-  const { user } = useAuth();
+export const OverviewScreen: React.FC<OverviewScreenProps> = ({ onNavigateTab, onOpenModule }) => {
+  const { user, hasPermission } = useAuth();
+  const canSeeWorkforce = user?.roles?.includes("SystemAdmin") || hasPermission("employees.read");
+  const [workforceRevision, setWorkforceRevision] = useState(0);
+  const canSeeAttendance = hasPermission("attendance.read_own");
+  const network = useAttendanceNetwork(canSeeAttendance);
+  const refreshNetwork = network.refresh;
   const [profile, setProfile] = useState<EmployeeProfileResponse | null>(null);
   const [todayAttendance, setTodayAttendance] = useState<AttendanceDayResponse | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [schedule, setSchedule] = useState<AttendanceShiftResponse | null>();
+  const canWork = schedule?.calendarConfigured && !schedule.approvedLeave;
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
+  const [attendanceLoaded, setAttendanceLoaded] = useState(false);
+  const [dataError, setDataError] = useState<string | null>(null);
 
   const loadData = useCallback(async (bypassCache = false) => {
     try {
-      setBannerError(null);
-      const [profRes, attRes] = await Promise.all([
-        getMyProfile(bypassCache).catch(() => null),
-        getOwnTodayAttendance(bypassCache).catch(() => null),
+      setDataError(null);
+      setAttendanceLoaded(false);
+      const [profRes, attRes, shiftRes] = await Promise.allSettled([
+        getMyProfile(bypassCache),
+        canSeeAttendance ? getOwnTodayAttendance(bypassCache) : Promise.resolve(null),
+        canSeeAttendance ? getAttendanceShift() : Promise.resolve(null),
       ]);
-      if (profRes) setProfile(profRes);
-      setTodayAttendance(attRes);
-    } catch (err) {
-      const friendly = getFriendlyErrorMessage(err, "Không thể tải dữ liệu trang chủ.");
-      setBannerError(friendly.message);
+      setSchedule(shiftRes.status === "fulfilled" ? shiftRes.value : null);
+      if (profRes.status === "fulfilled") setProfile(profRes.value);
+      else if (profRes.reason instanceof ApiClientError && profRes.reason.status === 404) setProfile(null);
+      else setDataError(getFriendlyErrorMessage(profRes.reason, "Không thể tải hồ sơ.").message);
+      if (attRes.status === "fulfilled") {
+        setTodayAttendance(attRes.value);
+        setAttendanceLoaded(true);
+      } else {
+        setDataError(getFriendlyErrorMessage(attRes.reason, "Không thể tải trạng thái chấm công.").message);
+      }
     } finally {
-      setIsLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [canSeeAttendance]);
 
   useEffect(() => {
     void loadData();
@@ -57,13 +77,15 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({ onNavigateTab })
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
+    setWorkforceRevision(value => value + 1);
     setBannerError(null);
     setBannerSuccess(null);
+    refreshNetwork();
     void loadData(true);
-  }, [loadData]);
+  }, [loadData, refreshNetwork]);
 
   const handleQuickCheckIn = async () => {
-    if (isSubmitting) return;
+    if (!canSeeAttendance || !attendanceLoaded || isSubmitting || !network.canClock || !canWork) return;
     setIsSubmitting(true);
     setBannerError(null);
     setBannerSuccess(null);
@@ -73,10 +95,12 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({ onNavigateTab })
     try {
       const updated = await checkIn("Check-in nhanh từ trang chủ", idempotencyKey);
       setTodayAttendance(updated);
-      setBannerSuccess("Check-in thành công!");
+      setBannerSuccess("Đã ghi nhận giờ vào.");
+      setWorkforceRevision(value => value + 1);
     } catch (err) {
       // Mất mạng: tuyệt đối không hiển thị thành công
       const friendly = getFriendlyErrorMessage(err, "Chấm công vào thất bại.");
+      if (friendly.code?.startsWith("attendance.network_")) refreshNetwork();
       setBannerError(friendly.message);
     } finally {
       setIsSubmitting(false);
@@ -84,7 +108,7 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({ onNavigateTab })
   };
 
   const handleQuickCheckOut = async () => {
-    if (isSubmitting) return;
+    if (!canSeeAttendance || !attendanceLoaded || isSubmitting || !network.canClock || !canWork) return;
     setIsSubmitting(true);
     setBannerError(null);
     setBannerSuccess(null);
@@ -94,10 +118,12 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({ onNavigateTab })
     try {
       const updated = await checkOut("Check-out nhanh từ trang chủ", idempotencyKey);
       setTodayAttendance(updated);
-      setBannerSuccess("Check-out thành công!");
+      setBannerSuccess("Đã ghi nhận giờ ra.");
+      setWorkforceRevision(value => value + 1);
     } catch (err) {
       // Mất mạng: tuyệt đối không hiển thị thành công
       const friendly = getFriendlyErrorMessage(err, "Chấm công ra thất bại.");
+      if (friendly.code?.startsWith("attendance.network_")) refreshNetwork();
       setBannerError(friendly.message);
     } finally {
       setIsSubmitting(false);
@@ -109,6 +135,7 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({ onNavigateTab })
     try {
       const d = new Date(isoString);
       return d.toLocaleTimeString("vi-VN", {
+        timeZone: "Asia/Ho_Chi_Minh",
         hour: "2-digit",
         minute: "2-digit",
       });
@@ -120,362 +147,122 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({ onNavigateTab })
   const hasCheckedIn = Boolean(todayAttendance?.checkInUtc);
   const hasCheckedOut = Boolean(todayAttendance?.checkOutUtc);
 
+  const name = profile?.fullName || user?.username || "Nhân viên";
+  const today = new Intl.DateTimeFormat("vi-VN", {
+    weekday: "long", day: "numeric", month: "numeric", timeZone: "Asia/Ho_Chi_Minh",
+  }).format(new Date());
+  const shortcuts = [
+    { title: "Lịch sử công", icon: "time-outline", tab: "attendance", visible: canSeeAttendance },
+    { title: "Nghỉ phép", icon: "calendar-outline", tab: "leaves", visible: hasPermission("leaves.read_own") },
+    { title: "Phiếu lương", icon: "wallet-outline", tab: "payroll", visible: hasPermission("payroll.read_own") },
+    { title: "Hồ sơ", icon: "person-outline", tab: "profile", visible: Boolean(profile) },
+    { title: "Nhân viên", icon: "people-outline", path: "/personnel", visible: hasPermission("employees.read") },
+    { title: "Quản lý công", icon: "time-outline", path: "/attendance", visible: hasPermission("attendance.read_all") },
+    { title: teamLeaveModule.title, icon: teamLeaveModule.icon, path: teamLeaveModule.path, visible: teamLeaveModule.permission.some(hasPermission) },
+    { title: "Bảng lương", icon: "wallet-outline", path: "/payroll", visible: hasPermission("payroll.read_all") },
+  ] as const;
+  const visibleShortcuts = shortcuts.filter(shortcut => shortcut.visible);
+
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />
-        }
-      >
-        {/* Banner thông báo lỗi / thành công */}
-        {bannerError && (
-          <View style={styles.bannerError}>
-            <Text style={styles.bannerErrorText}>{bannerError}</Text>
+    <SafeAreaView style={styles.screen} edges={["top", "left", "right"]}>
+      <ScrollView contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />}>
+        <View style={styles.header}>
+          <View style={styles.headerText}>
+            <Text style={styles.date}>{today}</Text>
+            <Text accessibilityRole="header" style={styles.greeting}>Xin chào, {name}</Text>
+            {profile && <Text style={styles.subtitle}>Mã nhân viên {profile.employeeCode}</Text>}
           </View>
-        )}
-
-        {bannerSuccess && (
-          <View style={styles.bannerSuccess}>
-            <Text style={styles.bannerSuccessText}>{bannerSuccess}</Text>
-          </View>
-        )}
-
-        {/* Welcome & Profile Section */}
-        <View style={styles.welcomeBox}>
-          <Text style={styles.greeting} allowFontScaling={true}>
-            Xin chào, {profile?.fullName || user?.username || "Nhân viên"}
-          </Text>
-          <Text style={styles.userSub} allowFontScaling={true}>
-            Mã NV: {profile?.employeeCode || "N/A"} • Trạng thái: {profile?.status || "Đang làm việc"}
-          </Text>
-
-          {user?.roles && user.roles.length > 0 && (
-            <View style={styles.rolesRow}>
-              {user.roles.map((role) => (
-                <View key={role} style={styles.roleBadge}>
-                  <Text style={styles.roleText} allowFontScaling={true}>
-                    {role}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          )}
+          <Pressable accessibilityRole="button" accessibilityLabel="Mở tài khoản" onPress={() => onNavigateTab("account")}
+            style={({ pressed }) => [styles.avatar, pressed && styles.pressed]}>
+            <Ionicons name="person-outline" size={22} color={colors.primary} />
+          </Pressable>
         </View>
 
-        {/* Thẻ trạng thái ngày & Chấm công nhanh */}
-        <View style={styles.dailyStatusCard}>
-          <View style={styles.dailyHeader}>
-            <Text style={styles.dailyTitle}>Trạng thái công hôm nay</Text>
-            <View
-              style={[
-                styles.statusBadge,
-                hasCheckedIn ? styles.badgeCheckedIn : styles.badgeNotCheckedIn,
-              ]}
-            >
-              <Text style={styles.statusBadgeText}>
-                {hasCheckedOut ? "ĐÃ CHECK-OUT" : hasCheckedIn ? "ĐANG LÀM VIỆC" : "CHƯA CHECK-IN"}
+        {(dataError || bannerError) && <View style={styles.warning} accessibilityRole="alert">
+          <Text style={styles.warningText}>{bannerError || dataError}</Text>
+          {dataError && <Pressable accessibilityRole="button" onPress={onRefresh} style={styles.textButton}>
+            <Text style={styles.link}>Tải lại dữ liệu</Text>
+          </Pressable>}
+        </View>}
+
+        {canSeeAttendance && <View style={styles.attendance}>
+          <View style={styles.attendanceHeader}>
+            <Ionicons name="time-outline" size={23} color={colors.textInverse} accessible={false} />
+            <View style={styles.attendanceLabels}>
+              <Text accessibilityRole="header" style={styles.attendanceTitle}>Chấm công hôm nay</Text>
+              <Text accessibilityLiveRegion="polite" style={styles.attendanceStatus}>
+                {!attendanceLoaded ? (dataError ? "Chưa tải được trạng thái" : "Đang tải trạng thái…")
+                  : hasCheckedOut ? "Đã hoàn tất ca làm" : hasCheckedIn ? "Đang trong ca" : "Chưa vào ca"}
               </Text>
             </View>
           </View>
+          {attendanceLoaded && <View style={styles.times}>
+            <View style={styles.time}><Text style={styles.attendanceStatus}>Giờ vào</Text>
+              <Text style={styles.timeValue}>{formatTime(todayAttendance?.checkInUtc)}</Text></View>
+            <View style={styles.time}><Text style={styles.attendanceStatus}>Giờ ra</Text>
+              <Text style={styles.timeValue}>{formatTime(todayAttendance?.checkOutUtc)}</Text></View>
+          </View>}
+          <AttendanceShiftNotice schedule={schedule} />
+          {!hasCheckedOut && <AttendanceNetworkNotice status={network.status} refresh={refreshNetwork} />}
+          {attendanceLoaded && !hasCheckedOut && <Pressable accessibilityRole="button"
+            accessibilityState={{ disabled: isSubmitting || !network.canClock || !canWork, busy: isSubmitting }}
+            disabled={isSubmitting || !network.canClock || !canWork}
+            onPress={hasCheckedIn ? handleQuickCheckOut : handleQuickCheckIn}
+            style={({ pressed }) => [styles.clockButton, (pressed || !network.canClock || !canWork) && styles.pressed]}>
+            {isSubmitting && <ActivityIndicator size="small" color={colors.navigation} />}
+            <Text style={styles.clockButtonText}>{isSubmitting ? "Đang ghi nhận…" : hasCheckedIn ? "Ra ca" : "Vào ca"}</Text>
+          </Pressable>}
+          {bannerSuccess && <Text accessibilityLiveRegion="polite" style={styles.success}>{bannerSuccess}</Text>}
+        </View>}
 
-          <View style={styles.timeRow}>
-            <View style={styles.timeBox}>
-              <Text style={styles.timeLabel}>Giờ vào:</Text>
-              <Text style={styles.timeValue}>{formatTime(todayAttendance?.checkInUtc)}</Text>
-            </View>
-            <View style={styles.timeBox}>
-              <Text style={styles.timeLabel}>Giờ ra:</Text>
-              <Text style={styles.timeValue}>{formatTime(todayAttendance?.checkOutUtc)}</Text>
-            </View>
+        {visibleShortcuts.length > 0 && <View style={styles.shortcuts}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>Truy cập nhanh</Text>
+          <View style={styles.grid}>
+            {visibleShortcuts.map(shortcut => <Pressable key={shortcut.title} accessibilityRole="button"
+              onPress={() => "tab" in shortcut ? onNavigateTab(shortcut.tab) : onOpenModule(shortcut.path)}
+              style={({ pressed }) => [styles.shortcut, pressed && styles.pressed]}>
+              <View style={styles.shortcutIcon}><Ionicons name={shortcut.icon} size={22} color={colors.primary} /></View>
+              <Text style={styles.shortcutText}>{shortcut.title}</Text>
+            </Pressable>)}
           </View>
+        </View>}
 
-          {/* Nút Check-in / Check-out trực tiếp */}
-          <View style={styles.quickActionRow}>
-            <TouchableOpacity
-              style={[
-                styles.quickBtn,
-                styles.checkInBtn,
-                (hasCheckedIn || isSubmitting) && styles.disabledBtn,
-              ]}
-              onPress={handleQuickCheckIn}
-              disabled={hasCheckedIn || isSubmitting}
-            >
-              {isSubmitting && !hasCheckedIn ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <Text style={styles.quickBtnText}>
-                  {hasCheckedIn ? "Đã Check-in" : "Check-in ngay"}
-                </Text>
-              )}
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.quickBtn,
-                styles.checkOutBtn,
-                (!hasCheckedIn || hasCheckedOut || isSubmitting) && styles.disabledBtn,
-              ]}
-              onPress={handleQuickCheckOut}
-              disabled={!hasCheckedIn || hasCheckedOut || isSubmitting}
-            >
-              {isSubmitting && hasCheckedIn && !hasCheckedOut ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <Text style={styles.quickBtnText}>
-                  {hasCheckedOut ? "Đã Check-out" : "Check-out ngay"}
-                </Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* Không gian chức năng (Feature Navigation) */}
-        <Text style={styles.sectionTitle} allowFontScaling={true}>
-          Không gian làm việc
-        </Text>
-
-        <View style={styles.moduleList}>
-          {/* Chấm công */}
-          <TouchableOpacity
-            style={styles.moduleCard}
-            onPress={() => onNavigateTab?.("attendance")}
-          >
-            <View style={styles.moduleHeader}>
-              <Text style={styles.moduleTitle} allowFontScaling={true}>
-                Chấm công & Lịch sử
-              </Text>
-              <Text style={styles.chevron}>→</Text>
-            </View>
-            <Text style={styles.moduleDescription} allowFontScaling={true}>
-              Ghi nhận thời gian làm việc hàng ngày bằng Idempotency Key an toàn, theo dõi lịch sử
-              công, số phút đi trễ, về sớm.
-            </Text>
-          </TouchableOpacity>
-
-          {/* Nghỉ phép */}
-          <TouchableOpacity style={styles.moduleCard} onPress={() => onNavigateTab?.("leaves")}>
-            <View style={styles.moduleHeader}>
-              <Text style={styles.moduleTitle} allowFontScaling={true}>
-                Quản lý Nghỉ phép
-              </Text>
-              <Text style={styles.chevron}>→</Text>
-            </View>
-            <Text style={styles.moduleDescription} allowFontScaling={true}>
-              Tra cứu quỹ phép năm, tạo đơn xin nghỉ mới và chủ động hủy đơn khi còn ở trạng thái
-              Pending.
-            </Text>
-          </TouchableOpacity>
-
-          {/* Phiếu lương */}
-          <TouchableOpacity style={styles.moduleCard} onPress={() => onNavigateTab?.("payroll")}>
-            <View style={styles.moduleHeader}>
-              <Text style={styles.moduleTitle} allowFontScaling={true}>
-                Phiếu lương đã công bố
-              </Text>
-              <Text style={styles.chevron}>→</Text>
-            </View>
-            <Text style={styles.moduleDescription} allowFontScaling={true}>
-              Tra cứu các kỳ lương đã được phê duyệt và công bố, xem chi tiết lương tiêu chuẩn, làm
-              thêm giờ, phụ cấp và thực nhận (Net).
-            </Text>
-          </TouchableOpacity>
-
-          {/* Hồ sơ cá nhân */}
-          <TouchableOpacity style={styles.moduleCard} onPress={() => onNavigateTab?.("profile")}>
-            <View style={styles.moduleHeader}>
-              <Text style={styles.moduleTitle} allowFontScaling={true}>
-                Hồ sơ cá nhân
-              </Text>
-              <Text style={styles.chevron}>→</Text>
-            </View>
-            <Text style={styles.moduleDescription} allowFontScaling={true}>
-              Xem thông tin nhân sự, phòng ban, chức vụ, thông tin định danh và phân quyền hệ thống.
-            </Text>
-          </TouchableOpacity>
-        </View>
+        {canSeeWorkforce && <WorkforceOverview revision={workforceRevision} />}
       </ScrollView>
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  scrollContent: {
-    padding: spacing.lg,
-  },
-  bannerError: {
-    backgroundColor: colors.errorLight,
-    padding: spacing.md,
-    borderRadius: spacing.radiusSm,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.error,
-  },
-  bannerErrorText: {
-    ...typography.captionMedium,
-    color: colors.error,
-  },
-  bannerSuccess: {
-    backgroundColor: colors.successLight,
-    padding: spacing.md,
-    borderRadius: spacing.radiusSm,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.success,
-  },
-  bannerSuccessText: {
-    ...typography.captionMedium,
-    color: colors.success,
-  },
-  welcomeBox: {
-    backgroundColor: colors.surface,
-    padding: spacing.lg,
-    borderRadius: spacing.radiusSm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginBottom: spacing.md,
-  },
-  greeting: {
-    ...typography.h1,
-    color: colors.textPrimary,
-  },
-  userSub: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    marginTop: spacing.xs,
-  },
-  rolesRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    marginTop: spacing.md,
-    gap: spacing.xs,
-  },
-  roleBadge: {
-    backgroundColor: colors.primaryLight,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderRadius: spacing.radiusSm,
-  },
-  roleText: {
-    ...typography.captionMedium,
-    color: colors.primary,
-  },
-  dailyStatusCard: {
-    backgroundColor: colors.surface,
-    padding: spacing.lg,
-    borderRadius: spacing.radiusSm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginBottom: spacing.lg,
-  },
-  dailyHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: spacing.sm,
-  },
-  dailyTitle: {
-    ...typography.h3,
-    color: colors.textPrimary,
-  },
-  statusBadge: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-    borderRadius: spacing.radiusSm,
-  },
-  badgeCheckedIn: {
-    backgroundColor: colors.successLight,
-  },
-  badgeNotCheckedIn: {
-    backgroundColor: colors.background,
-  },
-  statusBadgeText: {
-    ...typography.captionMedium,
-    fontSize: 11,
-    color: colors.textPrimary,
-  },
-  timeRow: {
-    flexDirection: "row",
-    justifyContent: "space-around",
-    backgroundColor: colors.background,
-    padding: spacing.md,
-    borderRadius: spacing.radiusSm,
-    marginVertical: spacing.sm,
-  },
-  timeBox: {
-    alignItems: "center",
-  },
-  timeLabel: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    marginBottom: 2,
-  },
-  timeValue: {
-    ...typography.h2,
-    color: colors.primary,
-  },
-  quickActionRow: {
-    flexDirection: "row",
-    gap: spacing.md,
-    marginTop: spacing.sm,
-  },
-  quickBtn: {
-    flex: 1,
-    minHeight: 44,
-    borderRadius: spacing.radiusSm,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  checkInBtn: {
-    backgroundColor: colors.primary,
-  },
-  checkOutBtn: {
-    backgroundColor: "#d97706",
-  },
-  disabledBtn: {
-    opacity: 0.45,
-  },
-  quickBtnText: {
-    ...typography.button,
-    color: "#fff",
-    fontSize: 13,
-  },
-  sectionTitle: {
-    ...typography.h2,
-    color: colors.textPrimary,
-    marginBottom: spacing.md,
-  },
-  moduleList: {
-    gap: spacing.md,
-  },
-  moduleCard: {
-    backgroundColor: colors.surface,
-    padding: spacing.lg,
-    borderRadius: spacing.radiusSm,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  moduleHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: spacing.xs,
-  },
-  moduleTitle: {
-    ...typography.h3,
-    color: colors.textPrimary,
-  },
-  chevron: {
-    ...typography.h2,
-    color: colors.primary,
-  },
-  moduleDescription: {
-    ...typography.body,
-    color: colors.textSecondary,
-    lineHeight: 20,
-  },
+  screen: { flex: 1, backgroundColor: colors.background },
+  content: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 22, gap: 20 },
+  header: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  headerText: { flex: 1, gap: 5 },
+  date: { fontSize: 14, color: colors.textSecondary, fontWeight: "600" },
+  greeting: { fontSize: 30, fontWeight: "800", color: colors.navigation },
+  subtitle: { fontSize: 14, color: colors.textSecondary },
+  avatar: { width: 48, height: 48, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border },
+  attendance: { backgroundColor: colors.navigation, borderRadius: 20, padding: 16, gap: 14 },
+  attendanceHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
+  attendanceLabels: { flex: 1, gap: 3 },
+  attendanceTitle: { fontSize: 19, fontWeight: "700", color: colors.textInverse },
+  attendanceStatus: { fontSize: 14, color: "#DCE6FA" },
+  times: { flexDirection: "row", gap: 10 },
+  time: { flex: 1, backgroundColor: "#293C61", borderRadius: 12, padding: 12, gap: 4 },
+  timeValue: { fontSize: 23, fontWeight: "700", color: colors.textInverse, fontVariant: ["tabular-nums"] },
+  clockButton: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, padding: 8, borderRadius: 12, backgroundColor: colors.surface },
+  clockButtonText: { fontSize: 16, fontWeight: "800", color: colors.navigation },
+  success: { color: "#D3F7E2", fontSize: 14 },
+  warning: { padding: 12, borderRadius: 12, backgroundColor: colors.errorLight },
+  warningText: { fontSize: 15, color: "#9D2222" },
+  textButton: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },
+  link: { color: colors.primary, fontWeight: "700", fontSize: 14 },
+  shortcuts: { gap: 10 },
+  sectionTitle: { fontSize: 20, fontWeight: "800", color: colors.navigation },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  shortcut: { width: "48%", flexGrow: 1, flexDirection: "row", alignItems: "center", gap: 8, minHeight: 66, padding: 10, backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border },
+  shortcutIcon: { width: 38, height: 38, alignItems: "center", justifyContent: "center", backgroundColor: colors.primaryLight, borderRadius: 11 },
+  shortcutText: { flex: 1, fontSize: 14, fontWeight: "700", color: colors.navigation },
+  pressed: { opacity: 0.75 },
 });

@@ -1,6 +1,7 @@
 using HRM.BLL.Interfaces;
 using HRM.Common.DTOs;
 using HRM.GUI.Helpers;
+using HRM.GUI.Integration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HRM.GUI.Forms.Main.BangLuong
@@ -33,55 +34,49 @@ namespace HRM.GUI.Forms.Main.BangLuong
 
             var isAdmin = UIHelper.IsAdmin(_session);
             var now = DateTime.Now;
+            BackColor = HrmTheme.Canvas;
 
-            var lblTitle = new Label
-            {
-                Text = isAdmin ? "Thưởng / phạt" : "Thưởng / phạt trên lương của tôi",
-                Font = new Font("Segoe UI", 15f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(25, 55, 95),
-                AutoSize = true,
-                Location = new Point(20, 12)
-            };
-
-            var lblThang = new Label { Text = "Tháng:", Location = new Point(20, 52), AutoSize = true };
+            var isArchive = Program.ServiceProvider.GetRequiredService<HrmApiSession>().Enabled;
+            var title = isArchive ? "Lịch sử thưởng phạt Windows" : isAdmin ? "Thưởng và phạt" : "Thưởng và phạt của tôi";
+            var lblTitle = UIHelper.CreateModuleTitleLabel(title, new Point(20, 14));
+            var toolbar = new FlowLayoutPanel { Location = new Point(20, 54), Size = new Size(Math.Max(0, Width - 40), 50),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, BackColor = HrmTheme.Surface,
+                Padding = new Padding(10, 8, 10, 2), WrapContents = false };
+            Label PeriodLabel(string text) => new() { Text = text, AutoSize = true, ForeColor = HrmTheme.Muted,
+                Margin = new Padding(0, 7, 6, 0) };
             var numThang = new NumericUpDown
             {
                 Minimum = 1, Maximum = 12, Value = now.Month,
-                Location = new Point(75, 48), Width = 55
+                Width = 56, AccessibleName = "Tháng thưởng phạt", Margin = new Padding(0, 5, 12, 0)
             };
-            var lblNam = new Label { Text = "Năm:", Location = new Point(150, 52), AutoSize = true };
             var numNam = new NumericUpDown
             {
                 Minimum = 2000, Maximum = 2100, Value = now.Year,
-                Location = new Point(195, 48), Width = 75
+                Width = 70, AccessibleName = "Năm thưởng phạt", Margin = new Padding(0, 5, 12, 0)
             };
-
-            var btnReload = new Button
-            {
-                Text = "🔄 Tải lại",
-                Location = new Point(300, 45),
-                Size = new Size(100, 32),
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand
-            };
+            var btnReload = HrmTheme.RegisterAction("Tải lại", 83);
+            toolbar.Controls.AddRange([PeriodLabel("Tháng"), numThang, PeriodLabel("Năm"), numNam, btnReload]);
 
             var dgv = UIHelper.CreateStyledDataGridView("dgvThuongPhatLuong");
             dgv.ReadOnly = true;
-            dgv.Location = new Point(20, 88);
-            dgv.Size = new Size(Width - 40, Height - 108);
+            dgv.SetBounds(20, 118, Math.Max(0, Width - 40), Math.Max(0, Height - 138));
             dgv.AutoGenerateColumns = false;
             dgv.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             ConfigureThuongPhatColumns(dgv, isAdmin);
             dgv.DataBindingComplete += (_, _) => ApplyThuongPhatColumnHeaders(dgv);
 
+            var revision = 0;
             async Task ReloadAsync()
             {
+                var current = ++revision;
                 try
                 {
                     var thang = (int)numThang.Value;
                     var nam = (int)numNam.Value;
-                    var list = await _bangLuongService.GetBangLuongAsync(thang, nam, isAdmin, _session.MaNhanVien);
-                    dgv.DataSource = null;
+                    var list = isArchive
+                        ? await _bangLuongService.GetStoredBangLuongAsync(thang, nam, isAdmin, _session.MaNhanVien)
+                        : await _bangLuongService.GetBangLuongAsync(thang, nam, isAdmin, _session.MaNhanVien);
+                    if (IsDisposed || Disposing || current != revision) return;
                     if (dgv.Columns.Count == 0)
                         ConfigureThuongPhatColumns(dgv, isAdmin);
                     dgv.DataSource = list;
@@ -89,6 +84,7 @@ namespace HRM.GUI.Forms.Main.BangLuong
                 }
                 catch (Exception ex)
                 {
+                    if (IsDisposed || Disposing || current != revision) return;
                     MessageBox.Show($"Lỗi tải dữ liệu: {ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
@@ -98,13 +94,7 @@ namespace HRM.GUI.Forms.Main.BangLuong
             numThang.ValueChanged += OnThangNamChanged;
             numNam.ValueChanged += OnThangNamChanged;
 
-            Controls.Add(lblTitle);
-            Controls.Add(lblThang);
-            Controls.Add(numThang);
-            Controls.Add(lblNam);
-            Controls.Add(numNam);
-            Controls.Add(btnReload);
-            Controls.Add(dgv);
+            Controls.AddRange([lblTitle, toolbar, dgv]);
 
             await ReloadAsync();
         }

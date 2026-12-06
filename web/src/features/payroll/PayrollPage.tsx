@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router-dom";
 import { useState } from "react";
 import { Alert, Tabs } from "antd";
 import { useAuth } from "../../context/AuthContext";
@@ -6,6 +7,7 @@ import { PayrollAdjustments } from "./PayrollAdjustments";
 import { MyPayslips } from "./MyPayslips";
 
 export function PayrollPage() {
+  const [params, setParams] = useSearchParams();
   const { hasPermission } = useAuth();
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -48,7 +50,7 @@ export function PayrollPage() {
     },
     {
       key: "adjustments",
-      label: "Điều chỉnh & Lương cơ bản",
+      label: "Thưởng phạt và lương cơ bản",
       children: <PayrollAdjustments onNotice={setNotice} />,
     },
   ];
@@ -81,7 +83,7 @@ export function PayrollPage() {
         />
       )}
 
-      <Tabs defaultActiveKey="wizard" items={tabItems} />
+      <Tabs activeKey={tabItems.find(tab => tab.key === params.get("tab"))?.key ?? "wizard"} onChange={tab => setParams(tab === "wizard" ? {} : { tab }, { replace: true })} items={tabItems} />
     </div>
   );
 }

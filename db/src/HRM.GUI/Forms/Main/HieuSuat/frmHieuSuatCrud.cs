@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 using HRM.Common.DTOs;
+using HRM.GUI.Integration;
 
 namespace HRM.GUI.Forms.Main.HieuSuat;
 
@@ -46,14 +47,14 @@ public sealed partial class frmHieuSuat
 
         _btnAdd.Click += async (_, _) =>
         {
-            var nhanVien = await _nhanVienService.GetAllAsync();
+            var nhanVien = await GetEmployeePickerAsync();
             if (nhanVien.Count == 0 || _kyDanhGiaItems.Count == 0)
             {
                 MessageBox.Show("Cần có dữ liệu Nhân viên và Kỳ đánh giá trước khi thêm hiệu suất.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            if (!TryShowHieuSuatEditor(nhanVien, _kyDanhGiaItems, null, out var dto))
+            if (!TryShowHieuSuatEditor(nhanVien, _kyDanhGiaItems, null, false, out var dto))
                 return;
 
             try
@@ -75,11 +76,11 @@ public sealed partial class frmHieuSuat
                 return;
             }
 
-            if (_dgv.SelectedRows[0].DataBoundItem is not HieuSuatDTO selected)
+            if (_dgv.SelectedRows[0].DataBoundItem is not HieuSuatDTO { MaHieuSuat: > 0 } selected)
                 return;
 
-            var nhanVien = await _nhanVienService.GetAllAsync();
-            if (!TryShowHieuSuatEditor(nhanVien, _kyDanhGiaItems, selected, out var dto))
+            var nhanVien = await GetEmployeePickerAsync();
+            if (!TryShowHieuSuatEditor(nhanVien, _kyDanhGiaItems, selected, _hieuSuatService is ApiPerformanceService, out var dto))
                 return;
 
             try
@@ -110,7 +111,7 @@ public sealed partial class frmHieuSuat
                 return;
             }
 
-            if (_dgv.SelectedRows[0].DataBoundItem is not HieuSuatDTO selected)
+            if (_dgv.SelectedRows[0].DataBoundItem is not HieuSuatDTO { MaHieuSuat: > 0 } selected)
                 return;
 
             if (selected.MaHieuSuat <= 0)
@@ -217,27 +218,36 @@ public sealed partial class frmHieuSuat
                     break;
                 case "TenNhanVien": col.HeaderText = "Nhân viên"; col.MinimumWidth = 150; break;
                 case "TenKyDanhGia": col.HeaderText = "Kỳ đánh giá"; col.MinimumWidth = 170; break;
-                case "DiemKPI": col.HeaderText = "Điểm KPI"; col.DefaultCellStyle.Format = "0.00'%'"; break;
-                case "TyLeHoanThanhDeadline": col.HeaderText = "% Deadline"; col.DefaultCellStyle.Format = "0.00'%'"; break;
-                case "SoGioLamViec": col.HeaderText = "Số giờ làm"; col.DefaultCellStyle.Format = "N2"; break;
-                case "DiemChuyenCan": col.HeaderText = "Điểm CC"; col.DefaultCellStyle.Format = "0.00'%'"; break;
-                case "TyLeDiLam": col.HeaderText = "TỷLệĐiLàm"; col.DefaultCellStyle.Format = "0.00'%'"; break;
-                case "TyLeGioLam": col.HeaderText = "TỷLệGiờLàm"; col.DefaultCellStyle.Format = "0.00'%'"; break;
-                case "TyLeDungGio": col.HeaderText = "TỷLệĐúngGiờ"; col.DefaultCellStyle.Format = "0.00'%'"; break;
+                case "DiemKPI": col.HeaderText = "Điểm KPI"; col.DefaultCellStyle.Format = "N2"; break;
+                case "TyLeHoanThanhDeadline": col.HeaderText = "% Deadline"; col.DefaultCellStyle.Format = "N2"; break;
+                case "SoGioLamViec": col.HeaderText = "Giờ làm việc"; col.DefaultCellStyle.Format = "N2"; break;
+                case "DiemChuyenCan": col.HeaderText = "Điểm chuyên cần"; col.DefaultCellStyle.Format = "N2"; break;
+                case "TyLeDiLam": col.HeaderText = "Tỷ lệ đi làm"; col.DefaultCellStyle.Format = "N2"; break;
+                case "TyLeGioLam": col.HeaderText = "Tỷ lệ giờ làm"; col.DefaultCellStyle.Format = "N2"; break;
+                case "TyLeDungGio": col.HeaderText = "Tỷ lệ đúng giờ"; col.DefaultCellStyle.Format = "N2"; break;
                 case "NgayDanhGia": col.HeaderText = "Ngày đánh giá"; col.DefaultCellStyle.Format = "dd/MM/yyyy"; break;
                 case "NhanXetCuaQuanLy": col.HeaderText = "Nhận xét"; col.MinimumWidth = 180; break;
                 case "TrangThaiHoanThanh": col.HeaderText = "Tiến độ"; col.MinimumWidth = 150; break;
-                case "DiemHieuSuatTong": col.HeaderText = "Tổng điểm"; col.DefaultCellStyle.Format = "0.00'%'"; break;
-                case "HeSoLuongHieuSuat": col.HeaderText = "Bonus"; col.DefaultCellStyle.Format = "P0"; break;
-                case "LuongDuKien": col.HeaderText = "Lương dự kiến"; col.DefaultCellStyle.Format = "N0"; col.MinimumWidth = 140; break;
+                case "DiemHieuSuatTong": col.HeaderText = "Tổng điểm"; col.DefaultCellStyle.Format = "N2"; break;
+                case "HeSoLuongHieuSuat": col.HeaderText = "Hệ số lương"; col.DefaultCellStyle.Format = "P0"; break;
+                case "LuongDuKien":
+                    col.HeaderText = "Lương dự kiến";
+                    col.DefaultCellStyle.Format = "N0";
+                    col.MinimumWidth = 140;
+                    col.Visible = _hieuSuatService is not ApiPerformanceService shared || shared.CanReadProjectedSalary;
+                    break;
             }
         }
     }
+
+    private Task<List<NhanVienDTO>> GetEmployeePickerAsync() => _hieuSuatService is ApiPerformanceService shared
+        ? shared.GetEmployeePickerAsync() : _nhanVienService.GetAllAsync();
 
     private static bool TryShowHieuSuatEditor(
         IReadOnlyList<NhanVienDTO> nhanVienData,
         IReadOnlyList<KyDanhGiaDTO> kyDanhGiaData,
         HieuSuatDTO? current,
+        bool lockIdentity,
         out HieuSuatDTO result)
     {
         result = new HieuSuatDTO();
@@ -300,6 +310,12 @@ public sealed partial class frmHieuSuat
             Multiline = true,
             ScrollBars = ScrollBars.Vertical,
         };
+        var lblNgay = new Label { Text = "Ngày đánh giá", AutoSize = true, Location = new Point(20, 302) };
+        var dtpNgay = new DateTimePicker
+        {
+            AccessibleName = lblNgay.Text, Format = DateTimePickerFormat.Short,
+            Location = new Point(20, 323), Size = new Size(180, 25)
+        };
 
         var btnSave = new Button
         {
@@ -319,16 +335,18 @@ public sealed partial class frmHieuSuat
         var nhanVienItems = nhanVienData
             .Select(x => new LookupItem { Value = x.MaNhanVien, Text = $"{x.HoTen} ({x.MaNV})" })
             .ToList();
-        cboNhanVien.DataSource = nhanVienItems;
+        cboNhanVien.BindingContext = dlg.BindingContext;
         cboNhanVien.DisplayMember = nameof(LookupItem.Text);
         cboNhanVien.ValueMember = nameof(LookupItem.Value);
+        cboNhanVien.DataSource = nhanVienItems;
 
         var kyItems = kyDanhGiaData
             .Select(x => new LookupItem { Value = x.MaKyDanhGia, Text = x.TenKyDanhGia })
             .ToList();
-        cboKy.DataSource = kyItems;
+        cboKy.BindingContext = dlg.BindingContext;
         cboKy.DisplayMember = nameof(LookupItem.Text);
         cboKy.ValueMember = nameof(LookupItem.Value);
+        cboKy.DataSource = kyItems;
 
         if (current != null)
         {
@@ -340,9 +358,22 @@ public sealed partial class frmHieuSuat
             txtNhanXet.Text = current.NhanXetCuaQuanLy;
         }
 
+        cboNhanVien.Enabled = cboKy.Enabled = !lockIdentity;
+        void SetDefaultReviewDate()
+        {
+            var chosen = kyDanhGiaData.FirstOrDefault(period => period.MaKyDanhGia == (int?)cboKy.SelectedValue);
+            if (chosen is null) return;
+            var today = DateTime.Today;
+            dtpNgay.Value = today < chosen.NgayBatDau ? chosen.NgayBatDau : today > chosen.NgayKetThuc ? chosen.NgayKetThuc : today;
+        }
+        SetDefaultReviewDate();
+        if (current?.NgayDanhGia.Date is { } reviewedOn && reviewedOn >= dtpNgay.MinDate && reviewedOn <= dtpNgay.MaxDate)
+            dtpNgay.Value = reviewedOn;
+        cboKy.SelectedIndexChanged += (_, _) => SetDefaultReviewDate();
+
         btnSave.Click += (_, _) =>
         {
-            if (cboNhanVien.SelectedValue is not int maNhanVien || maNhanVien <= 0)
+            if (cboNhanVien.SelectedValue is not int maNhanVien || maNhanVien == 0)
             {
                 MessageBox.Show("Vui lòng chọn nhân viên.");
                 return;
@@ -367,7 +398,7 @@ public sealed partial class frmHieuSuat
                 DiemKPI = kpiVal,
                 TyLeHoanThanhDeadline = deadlineVal,
                 NhanXetCuaQuanLy = txtNhanXet.Text,
-                NgayDanhGia = current?.NgayDanhGia == default ? DateTime.Today : current!.NgayDanhGia,
+                NgayDanhGia = dtpNgay.Value.Date,
             };
 
             dlg.DialogResult = DialogResult.OK;
@@ -386,6 +417,8 @@ public sealed partial class frmHieuSuat
         dlg.Controls.Add(txtChuyenCan);
         dlg.Controls.Add(lblNhanXet);
         dlg.Controls.Add(txtNhanXet);
+        dlg.Controls.Add(lblNgay);
+        dlg.Controls.Add(dtpNgay);
         dlg.Controls.Add(btnSave);
         dlg.Controls.Add(btnCancel);
 

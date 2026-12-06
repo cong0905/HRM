@@ -11,6 +11,20 @@ const hasHttpsCerts = Boolean(certPath && keyPath && fs.existsSync(certPath) && 
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    target: ["chrome66", "edge88", "firefox78", "safari14"],
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (id.includes("core-js")) return "vendor-polyfills";
+          if (id.includes("@tanstack/react-query") || id.includes("openapi-fetch")) return "vendor-query";
+          if (id.includes("react-dom") || id.includes("react-router") || /[\\/]react[\\/]/.test(id)) return "vendor-react";
+          if (id.includes("antd") || id.includes("@ant-design") || id.includes("rc-")) return "vendor-antd";
+        },
+      },
+    },
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

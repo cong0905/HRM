@@ -52,6 +52,7 @@ public class frmSuaChamCong : Form
             Value = dto.NgayChamCong.Date
         };
         Controls.Add(_dtpNgay);
+        _dtpNgay.Enabled = !_service.UsesSharedAttendance;
         y += 36;
 
         Controls.Add(new Label { Text = "Giờ vào", Location = new Point(pad, y + 3), AutoSize = true });
@@ -74,7 +75,8 @@ public class frmSuaChamCong : Form
         Controls.Add(_txtGioRa);
         y += 36;
 
-        Controls.Add(new Label { Text = "Trạng thái", Location = new Point(pad, y + 3), AutoSize = true });
+        var lblTrangThai = new Label { Text = "Trạng thái", Location = new Point(pad, y + 3), AutoSize = true };
+        Controls.Add(lblTrangThai);
         _cboTrangThai = new ComboBox
         {
             Location = new Point(160, y),
@@ -89,12 +91,19 @@ public class frmSuaChamCong : Form
         Controls.Add(_cboTrangThai);
         y += 36;
 
-        Controls.Add(new Label { Text = "Hình thức", Location = new Point(pad, y + 3), AutoSize = true });
+        var lblHinhThuc = new Label { Text = "Hình thức", Location = new Point(pad, y + 3), AutoSize = true };
+        Controls.Add(lblHinhThuc);
         _txtHinhThuc = new TextBox { Location = new Point(160, y), Width = 240, Text = dto.HinhThuc ?? "" };
         Controls.Add(_txtHinhThuc);
         y += 36;
 
-        Controls.Add(new Label { Text = "Ghi chú", Location = new Point(pad, y + 3), AutoSize = true });
+        if (_service.UsesSharedAttendance)
+        {
+            lblTrangThai.Visible = _cboTrangThai.Visible = lblHinhThuc.Visible = _txtHinhThuc.Visible = false;
+            y -= 72;
+        }
+
+        Controls.Add(new Label { Text = _service.UsesSharedAttendance ? "Lý do (≥ 10 ký tự)" : "Ghi chú", Location = new Point(pad, y + 3), AutoSize = true });
         _txtGhiChu = new TextBox
         {
             Location = new Point(160, y),
@@ -102,7 +111,8 @@ public class frmSuaChamCong : Form
             Height = 72,
             Multiline = true,
             ScrollBars = ScrollBars.Vertical,
-            Text = dto.GhiChu ?? ""
+            Text = _service.UsesSharedAttendance ? "" : dto.GhiChu ?? "",
+            MaxLength = _service.UsesSharedAttendance ? 500 : 32767
         };
         Controls.Add(_txtGhiChu);
         y += 84;
@@ -180,6 +190,13 @@ public class frmSuaChamCong : Form
         try
         {
             btnLuu.Enabled = false;
+            if (_service.UsesSharedAttendance)
+            {
+                if (_dto.GioVao is TimeSpan originalIn && _txtGioVao.Text.Trim() == originalIn.ToString(@"hh\:mm"))
+                    gioVao = originalIn;
+                if (_dto.GioRa is TimeSpan originalOut && _txtGioRa.Text.Trim() == originalOut.ToString(@"hh\:mm"))
+                    gioRa = originalOut;
+            }
             var update = new ChamCongAdminUpdateDTO
             {
                 NgayChamCong = _dtpNgay.Value.Date,
@@ -190,7 +207,7 @@ public class frmSuaChamCong : Form
                 GhiChu = _txtGhiChu.Text
             };
 
-            await _service.UpdateByAdminAsync(_dto.MaChamCong, update);
+            await _service.UpdateByAdminAsync(_dto, update);
             MessageBox.Show("Đã cập nhật chấm công.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
             DialogResult = DialogResult.OK;
             Close();

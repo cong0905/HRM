@@ -127,6 +127,69 @@ public sealed partial class FoundationSqlTests
     }
 
     [Fact]
+    public async Task Leave_TeamSearchFiltersOverlappingDatesAndEmployeeBeforePagingWithinScope()
+    {
+        var scenario = await StartLeaveScenarioAsync();
+        await using var harness = scenario.Harness;
+        using var worker = await BearerClientAsync(harness, scenario.Worker);
+        using var hr = await BearerClientAsync(harness, scenario.Hr);
+        using var unassigned = await BearerClientAsync(harness, scenario.OtherHr);
+        const string route = "/api/v1/leave-requests";
+        using (var first = await worker.PostAsJsonAsync(route,
+            new CreateLeaveRequest(new(2026, 4, 6), new(2026, 4, 8), "Older request crossing range start")))
+            Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        using (var second = await worker.PostAsJsonAsync(route,
+            new CreateLeaveRequest(new(2026, 4, 13), new(2026, 4, 14), "Later request outside test range")))
+            Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+
+        var filter = "?from=2026-04-08&to=2026-04-08&page=1&pageSize=1&keyword=";
+        var byName = await hr.GetFromJsonAsync<PagedResult<LeaveRecordResponse>>(
+            route + filter + "Leave%20Worker", LeaveJsonOptions);
+        Assert.NotNull(byName);
+        Assert.Equal(1, byName.TotalCount);
+        Assert.Equal(new DateOnly(2026, 4, 6), Assert.Single(byName.Items).StartDate);
+        var byCode = await hr.GetFromJsonAsync<PagedResult<LeaveRecordResponse>>(
+            route + filter + Uri.EscapeDataString(scenario.Profile.EmployeeCode), LeaveJsonOptions);
+        Assert.Equal(Assert.Single(byName.Items).Id, Assert.Single(byCode!.Items).Id);
+        var denied = await unassigned.GetFromJsonAsync<PagedResult<LeaveRecordResponse>>(
+            route + filter + "Leave%20Worker", LeaveJsonOptions);
+        Assert.Equal(0, denied!.TotalCount);
+        using var inverted = await hr.GetAsync(route + "?from=2026-04-09&to=2026-04-08");
+        await ProblemAsync(inverted, HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Leave_UnpaidDoesNotConsumeAnnualBalance_AndApprovalPreservesType()
+    {
+        var scenario = await StartLeaveScenarioAsync(initialQuota: 0m);
+        await using var harness = scenario.Harness;
+        using var worker = await BearerClientAsync(harness, scenario.Worker);
+        using var hr = await BearerClientAsync(harness, scenario.Hr);
+        var start = new DateOnly(2026, 4, 24);
+        using var annual = await worker.PostAsJsonAsync("/api/v1/leave-requests",
+            new CreateLeaveRequest(start, start, "Annual leave without balance"));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, annual.StatusCode);
+
+        using var submitted = await worker.PostAsJsonAsync("/api/v1/leave-requests",
+            new CreateLeaveRequest(start, start, "Unpaid leave without annual balance", "Unpaid"));
+        Assert.Equal(HttpStatusCode.Created, submitted.StatusCode);
+        var leave = await submitted.Content.ReadFromJsonAsync<LeaveRecordResponse>(LeaveJsonOptions);
+        Assert.NotNull(leave);
+        Assert.Equal("Unpaid", leave.LeaveTypeCode);
+
+        using var approved = await hr.PostAsJsonAsync($"/api/v1/leave-requests/{leave.Id}/approve",
+            new ApproveLeaveRequest("Approved unpaid request", leave.RowVersion));
+        Assert.Equal(HttpStatusCode.NoContent, approved.StatusCode);
+
+        await using var db = sql.CreateContext();
+        var stored = await db.LeaveRecords.SingleAsync(item => item.Id == leave.Id);
+        Assert.Equal("Approved", stored.Status);
+        Assert.Equal("Unpaid", stored.LeaveTypeCode);
+        Assert.False(await db.LeaveBalances.AnyAsync(item => item.EmployeeId == scenario.Profile.Id));
+        Assert.False(await db.LeaveLedgerEntries.AnyAsync(item => item.LeaveRequestId == leave.Id));
+    }
+
+    [Fact]
     public async Task Leave_WorkingDates_ExcludeWeekendAndHoliday_FromQuotaDeduction()
     {
         var s = await StartLeaveScenarioAsync(initialQuota: 12m);
@@ -259,27 +322,32 @@ public sealed partial class FoundationSqlTests
     public async Task Leave_GrantQuota_CreatesBalanceAndLedger_DuplicateGrantFails()
     {
         var s = await StartLeaveScenarioAsync(initialQuota: 0m);
+        await using var harness = s.Harness;
         using var hrClient = await BearerClientAsync(s.Harness, s.Hr);
 
-        // HR grants 12 days for Year 2026
-        var grantReq = new GrantLeaveBalanceRequest(s.Profile.Id, 2026, 12m, "Annual grant 2026");
+        var grantReq = new GrantLeaveBalanceRequest(s.Profile.Id, 2026, 12.5m, "Annual grant 2026");
+        using var otherHr = await BearerClientAsync(harness, s.OtherHr);
+        using (var denied = await otherHr.PostAsJsonAsync("/api/v1/leave-balances/grant", grantReq, LeaveJsonOptions))
+            await ProblemAsync(denied, HttpStatusCode.Forbidden);
+        using (var invalid = await hrClient.PostAsJsonAsync("/api/v1/leave-balances/grant", grantReq with { Days = 12.345m }, LeaveJsonOptions))
+            Assert.Equal("leave.invalid_grant_precision", (await ProblemAsync(invalid, HttpStatusCode.BadRequest)).GetProperty("errorCode").GetString());
         using (var grantRes = await hrClient.PostAsJsonAsync("/api/v1/leave-balances/grant", grantReq, LeaveJsonOptions))
         {
             Assert.Equal(HttpStatusCode.Created, grantRes.StatusCode);
             var body = await grantRes.Content.ReadFromJsonAsync<LeaveBalanceResponse>(LeaveJsonOptions);
             Assert.NotNull(body);
-            Assert.Equal(12m, body.AllocatedDays);
+            Assert.Equal(12.5m, body.AllocatedDays);
             Assert.Equal(0m, body.UsedDays);
-            Assert.Equal(12m, body.RemainingDays);
+            Assert.Equal(12.5m, body.RemainingDays);
         }
 
         // Verify ledger entry
         await using (var db = sql.CreateContext())
         {
             var ledger = await db.LeaveLedgerEntries.SingleAsync(l => l.EmployeeId == s.Profile.Id && l.Action == "Grant");
-            Assert.Equal(12m, ledger.Days);
+            Assert.Equal(12.5m, ledger.Days);
             Assert.Equal(0m, ledger.BalanceBefore);
-            Assert.Equal(12m, ledger.BalanceAfter);
+            Assert.Equal(12.5m, ledger.BalanceAfter);
         }
 
         // Duplicate grant for same employee and year must fail with 409 Conflict

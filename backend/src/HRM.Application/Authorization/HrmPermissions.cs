@@ -2,6 +2,12 @@ namespace HRM.Next.Application.Authorization;
 
 public static class HrmPermissions
 {
+    public const string DesktopAdminAccess = "desktop.admin_access";
+    public static readonly IReadOnlyList<string> DesktopAdminPermissions = [
+        DesktopAdminAccess, EmployeesRead, EmployeesManage, AttendanceReadAll, AttendanceManage, AttendanceNetworksManage,
+        LeavesReadAll, LeavesApprove, PayrollReadAll, PayrollCalculate, PayrollApprove, PayrollPublish,
+        PayrollExport, PayrollHistoryManage
+    ];
     public const string CalendarRead = "calendar.read";
     public const string CalendarManage = "calendar.manage";
 
@@ -17,6 +23,7 @@ public static class HrmPermissions
     public const string AttendanceReadOwn = "attendance.read_own";
     public const string AttendanceReadAll = "attendance.read_all";
     public const string AttendanceManage = "attendance.manage";
+    public const string AttendanceNetworksManage = "attendance.networks_manage";
 
     // Leaves
     public const string LeavesCreateOwn = "leaves.create_own";
@@ -39,6 +46,9 @@ public static class HrmPermissions
     public const string AccountsAssignRoles = "accounts.assign_roles";
     public const string HrScopeManage = "hr.scope_manage";
     public const string AuditRead = "audit.read";
+    public const string RecruitmentManage = "recruitment.manage";
+    public const string PerformanceManage = "performance.manage";
+    public const string PerformanceReadOwn = "performance.read_own";
 
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> RolePermissions =
         new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)
@@ -49,7 +59,8 @@ public static class HrmPermissions
                 LeavesCreateOwn,
                 LeavesReadOwn,
                 LeavesCancelOwn,
-                PayrollReadOwn
+                PayrollReadOwn,
+                PerformanceReadOwn
             ],
             [HrmRoles.Hr] = [
                 CalendarRead,
@@ -78,12 +89,15 @@ public static class HrmPermissions
             [HrmRoles.SystemAdmin] = [
                 CalendarRead,
                 CalendarManage,
+                AttendanceNetworksManage,
                 DepartmentsRead,
                 DepartmentsManage,
                 AccountsManage,
                 AccountsAssignRoles,
                 HrScopeManage,
-                AuditRead
+                AuditRead,
+                RecruitmentManage,
+                PerformanceManage
             ]
         };
 

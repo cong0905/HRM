@@ -170,6 +170,8 @@ public sealed class frmKyDanhGiaManager : Form
             Size = new Size(180, 25),
             Format = DateTimePickerFormat.Short
         };
+        var closed = new CheckBox { Text = "Khóa kỳ đánh giá", AutoSize = true, Location = new Point(20, 163),
+            Checked = current?.TrangThai == "Đã khóa" };
 
         var btnSave = new Button
         {
@@ -218,7 +220,8 @@ public sealed class frmKyDanhGiaManager : Form
                 MaKyDanhGia = current?.MaKyDanhGia ?? 0,
                 TenKyDanhGia = txtTen.Text.Trim(),
                 NgayBatDau = dtpTu.Value.Date,
-                NgayKetThuc = dtpDen.Value.Date
+                NgayKetThuc = dtpDen.Value.Date,
+                TrangThai = closed.Checked ? "Đã khóa" : "Mở"
             };
 
             dlg.DialogResult = DialogResult.OK;
@@ -231,6 +234,7 @@ public sealed class frmKyDanhGiaManager : Form
         dlg.Controls.Add(dtpTu);
         dlg.Controls.Add(lblDen);
         dlg.Controls.Add(dtpDen);
+        dlg.Controls.Add(closed);
         dlg.Controls.Add(btnSave);
         dlg.Controls.Add(btnCancel);
 

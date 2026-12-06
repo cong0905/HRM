@@ -3,6 +3,10 @@
   "description": "Manifest khai báo đầy đủ danh mục kiểm thử baseline (Harness & Regression). Mọi sự sai lệch (thiếu, thừa, trùng, sai outcome, sai assertion details, hoặc runner abort) đều bị từ chối.",
   "expected_harness_tests": [
     {
+      "test_name": "HRM.Tests.Regression.Bugs.F02_SalaryHistoryOverwriteTests.DongBoBangLuongTheoNhanVien_WhenSalaryUpdated_MustNotOverwritePastPayrollRecords",
+      "expected_outcome": "Passed"
+    },
+    {
       "test_name": "HRM.Tests.Regression.Harness.HarnessCheckTests.HarnessCheck_InMemoryDbContext_CanPersistAndRetrieveData",
       "expected_outcome": "Passed"
     },
@@ -56,19 +60,6 @@
         "DatabaseDocumentationScript_MustDefineHwidColumnOnChamCongTable"
       ],
       "rationale": "File script tài liệu db/docs/HRM_Database.sql không có cột Hwid trong bảng ChamCong."
-    },
-    {
-      "test_name": "HRM.Tests.Regression.Bugs.F02_SalaryHistoryOverwriteTests.DongBoBangLuongTheoNhanVien_WhenSalaryUpdated_MustNotOverwritePastPayrollRecords",
-      "finding_id": "F02",
-      "expected_outcome": "Failed",
-      "failure_type": "Assertion",
-      "expected_error_substrings": [
-        "Assert.Equal() Failure",
-        "Expected: 10000000",
-        "Actual:   15000000",
-        "DongBoBangLuongTheoNhanVien_WhenSalaryUpdated_MustNotOverwritePastPayrollRecords"
-      ],
-      "rationale": "BangLuongService.DongBoBangLuongTheoNhanVienAsync ghi đè mức lương mới lên toàn bộ bảng lương quá khứ của nhân viên."
     },
     {
       "test_name": "HRM.Tests.Regression.Bugs.F04_NullKpiPenaltyTests.TinhBonusHieuSuat_WhenDiemTongIsNull_MustNotPenalizeNegativeTenPercent",

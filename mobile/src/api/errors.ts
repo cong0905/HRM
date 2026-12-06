@@ -77,6 +77,17 @@ export function getFriendlyErrorMessage(error: unknown, fallback = "Đã xảy r
       case "authorization.forbidden":
         friendly = "Bạn không có quyền thực hiện thao tác này.";
         break;
+      case "leave.stale_version":
+      case "leave.invalid_status":
+      case "leave.cancel_approved_unsupported":
+        friendly = "Trạng thái đơn đã thay đổi. Hãy tải lại đơn trước khi tiếp tục.";
+        break;
+      case "attendance.network_not_allowed":
+        friendly = "Mạng hiện tại chưa được phép chấm công. Hãy kết nối mạng công ty rồi thử lại.";
+        break;
+      case "attendance.network_not_configured":
+        friendly = "Chưa có danh sách mạng chấm công. Hãy liên hệ quản trị viên.";
+        break;
       case "network.offline":
       case "network.error":
         friendly = "Lỗi kết nối mạng. Vui lòng kiểm tra kết nối Internet của thiết bị.";
@@ -86,7 +97,7 @@ export function getFriendlyErrorMessage(error: unknown, fallback = "Đã xảy r
         break;
     }
 
-    if (error.status === 409 && error.problem?.detail) {
+    if (error.status === 409 && error.problem?.detail && friendly === error.message) {
       friendly = error.problem.detail;
     }
 

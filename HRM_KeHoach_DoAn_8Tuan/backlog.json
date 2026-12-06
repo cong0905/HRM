@@ -102,7 +102,7 @@
       "verification": [
         "Integration trên SQL Server test riêng (HRM_Next_Test_T02_v7_*): fresh install, upgrade snapshot, 4 ca vi phạm bị chặn, chạy lại migration; đối soát dữ liệu từng dòng theo khóa chính."
       ],
-      "out_of_scope": "Không chạy lên DB thật HRM_System; không xóa hàng loạt migration; đường chuyển đổi từ SQL legacy thuần túy (HRM_Database.sql) ở trạng thái UNVERIFIED và được quản lý tại task riêng T02-LEGACY-SQL."
+      "out_of_scope": "Không chạy lên DB thật HRM_System; không xóa hàng loạt migration; đường chuyển đổi từ SQL legacy thuần túy (HRM_Database.sql) được theo dõi tại T02-LEGACY-SQL."
     },
     {
       "id": "T02-LEGACY-SQL",
@@ -113,16 +113,18 @@
       "depends_on": [
         "T02"
       ],
-      "status": "UNVERIFIED",
-      "owner": "Chưa giao; cần đánh giá phạm vi chuyển đổi dữ liệu legacy",
+      "status": "VERIFIED",
+      "owner": "Codex, kiểm thử trên SQL Server tách riêng",
       "scope": [
         "db/docs/HRM_Database.sql",
-        "scripts/migrate_pure_legacy_sql.py"
+        "scripts/migrate_pure_legacy_sql.py",
+        "scripts/copy_pure_legacy_sql.sql",
+        "scripts/verify_pure_legacy_sql.ps1"
       ],
       "objective": "Xác định và kiểm chứng lộ trình chuyển đổi từ database dựng thuần túy bằng SQL script legacy không qua chuỗi migration EF Core.",
       "steps": [
         "Khảo sát chênh lệch giữa schema tạo bởi HRM_Database.sql và schema EF baseline (thiếu cột Hwid, thiếu bảng PasswordResetTokens, sai lệch kiểu dữ liệu).",
-        "Xây dựng script chuyển đổi schema bù đắp (gap-fill DDL) cho database legacy thuần túy.",
+        "Tạo cơ sở dữ liệu đích bằng schema EF Windows mới nhất và chuyển đổi dữ liệu có đối soát.",
         "Thiết lập fixture và kịch bản kiểm thử kiểm chứng tính toàn vẹn dữ liệu."
       ],
       "acceptance": [
@@ -130,7 +132,9 @@
         "Dữ liệu legacy được bảo toàn hoặc chuyển đổi đúng quy tắc nghiệp vụ."
       ],
       "verification": [
-        "Chạy script nâng cấp trên database test dựng từ HRM_Database.sql và đối soát schema/dữ liệu tự động."
+        "2026-12-03: chuyển và đối soát 47 dòng trong 29 bảng dựng từ HRM_Database.sql; kiểm tra số tiền 0 đồng, giá trị lịch sử hiệu suất, mã đã cấp, schema và khóa ngoại.",
+        "Dữ liệu nguồn thiếu ngày bắt buộc bị từ chối. Đã xác minh không có dữ liệu sao chép dở dang và khóa ngoại vẫn được kiểm tra.",
+        "Diễn tập thêm chế độ dùng chung bằng -CheckShared: đối soát hồ sơ nhân viên, phiếu lương đã khóa 0 đồng và các liên kết tuyển dụng."
       ],
       "out_of_scope": "Không nằm trong phạm vi nghiệm thu của T02 (vốn chỉ bao quát fresh install EF và nâng cấp database có schema baseline EF)."
     },

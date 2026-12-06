@@ -15,7 +15,7 @@ export const RootNavigator: React.FC = () => {
   const { status, retryBootstrap, logout, isLoading, isAppBackgrounded } = useAuth();
 
   // Màn hình che nội dung riêng tư khi ứng dụng chuyển sang chạy ngầm (App Switcher)
-  if (isAppBackgrounded) {
+  if (isAppBackgrounded && status !== "authenticated") {
     return (
       <View style={styles.privacyShield}>
         <Text style={styles.privacyShieldText} allowFontScaling={true}>
@@ -60,13 +60,27 @@ export const RootNavigator: React.FC = () => {
   }
 
   if (status === "authenticated") {
-    return <MainNavigator />;
+    return (
+      <View style={styles.container}>
+        <View style={[styles.container, isAppBackgrounded && styles.hiddenContent]}
+          pointerEvents={isAppBackgrounded ? "none" : "auto"}
+          accessibilityElementsHidden={isAppBackgrounded}
+          importantForAccessibility={isAppBackgrounded ? "no-hide-descendants" : "auto"}>
+          <MainNavigator />
+        </View>
+        {isAppBackgrounded && <View style={[StyleSheet.absoluteFill, styles.privacyShield]}>
+          <Text style={styles.privacyShieldText} allowFontScaling={true}>HRM Next</Text>
+        </View>}
+      </View>
+    );
   }
 
   return <AuthNavigator />;
 };
 
 const styles = StyleSheet.create({
+  container: { flex: 1 },
+  hiddenContent: { opacity: 0 },
   privacyShield: {
     flex: 1,
     backgroundColor: colors.primary,

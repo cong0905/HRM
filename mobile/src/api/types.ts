@@ -19,15 +19,16 @@ export type EmployeeProfileResponse = components["schemas"]["EmployeeProfileResp
 
 // Attendance
 export type AttendanceDayResponse = components["schemas"]["AttendanceDayResponse"];
+export type AttendanceShiftResponse = components["schemas"]["AttendanceShiftResponse"];
 export type AttendanceCommandRequest = components["schemas"]["AttendanceCommandRequest"];
 export type PagedResultOfAttendanceDayResponse = components["schemas"]["PagedResultOfAttendanceDayResponse"];
 
 // Leave
 export type LeaveBalanceResponse = components["schemas"]["LeaveBalanceResponse"];
-export type LeaveRecordResponse = components["schemas"]["LeaveRecordResponse"];
-export type CreateLeaveRequest = components["schemas"]["CreateLeaveRequest"];
+export type LeaveRecordResponse = components["schemas"]["LeaveRecordResponse"] & { leaveTypeCode?: string };
+export type CreateLeaveRequest = components["schemas"]["CreateLeaveRequest"] & { leaveTypeCode?: string };
 export type CancelLeaveRequest = components["schemas"]["CancelLeaveRequest"];
-export type PagedResultOfLeaveRecordResponse = components["schemas"]["PagedResultOfLeaveRecordResponse"];
+export type PagedResultOfLeaveRecordResponse = Omit<components["schemas"]["PagedResultOfLeaveRecordResponse"], "items"> & { items: LeaveRecordResponse[] };
 
 // Payroll & Payslips
 export type PayslipResponse = components["schemas"]["PayslipResponse"];

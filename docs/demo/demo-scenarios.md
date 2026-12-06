@@ -26,7 +26,7 @@ flowchart LR
 
 ### Các bước thao tác
 1. **Đăng nhập Web Quản trị**:
-   - Truy cập `https://localhost` bằng tài khoản HR Manager: `hr_manager` / `[mật khẩu demo cấp riêng]`.
+   - Truy cập `https://localhost` bằng tài khoản HR Manager: `hr_manager` / `Hr@Pass123`.
 2. **Thêm mới nhân viên**:
    - Điều hướng tới **Nhân sự** -> Bấm **Thêm nhân viên**.
    - Điền thông tin:
@@ -111,7 +111,7 @@ flowchart LR
 
 ### Các bước thao tác
 1. **Khởi tạo và Tính lương nháp**:
-   - Đăng nhập bằng Chuyên viên tính lương: `payroll_specialist` / `[mật khẩu demo cấp riêng]`.
+   - Đăng nhập bằng Chuyên viên tính lương: `payroll_specialist` / `Payroll@Pass123`.
    - Điều hướng tới **Quản lý Tiền lương** -> Chọn **Kỳ lương Tháng 10/2026** (Trạng thái `Draft`).
    - Bấm **Tính toán bảng lương**.
    - Hệ thống quét 500 nhân sự, tính công, tính bảo hiểm, khấu trừ và sinh 500 bản ghi `PayrollCalculationSnapshot` trong **0.10 giây**.

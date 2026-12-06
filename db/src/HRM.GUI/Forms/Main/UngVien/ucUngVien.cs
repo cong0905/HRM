@@ -32,47 +32,23 @@ namespace HRM.GUI.Forms.Main.UngVien
         private async Task LoadUngVienView()
         {
             // 1. Tiêu đề
-            var lblTitle = new Label
-            {
-                Text = "👥 Quản lý Danh sách Ứng Viên",
-                Font = new Font("Segoe UI", 16, FontStyle.Bold),
-                ForeColor = Color.FromArgb(30, 60, 120),
-                AutoSize = true,
-                Location = new Point(20, 15)
-            };
+            BackColor = HrmTheme.Canvas;
+            var lblTitle = UIHelper.CreateModuleTitleLabel("Quản lý ứng viên", new Point(20, 14));
+            var txtSearch = new TextBox { Width = 315, Font = new Font("Segoe UI", 10),
+                PlaceholderText = "Tên hoặc email ứng viên", AccessibleName = "Tìm kiếm",
+                Margin = new Padding(0, 5, 8, 0) };
+            var btnSearch = HrmTheme.RegisterAction("Tìm kiếm", 94);
+            var isManager = UIHelper.IsHROrAdmin(_session);
+            var btnAdd = HrmTheme.RegisterAction("Thêm ứng viên", 119, primary: true, visible: isManager);
+            var btnEdit = HrmTheme.RegisterAction("Chỉnh sửa", 87, visible: isManager);
+            var btnDelete = HrmTheme.RegisterAction("Xóa", 61, visible: isManager);
+            btnDelete.ForeColor = Color.Firebrick;
+            var btnConvertToEmployee = HrmTheme.RegisterAction("Chuyển thành nhân viên", 156, visible: isManager);
+            var toolbar = HrmTheme.CreateRegisterToolbar(this, [txtSearch, btnSearch], [btnAdd, btnEdit, btnDelete, btnConvertToEmployee]);
 
-            // 2. Ô Tìm kiếm
-            var txtSearch = new TextBox
-            {
-                Location = new Point(20, 60),
-                Size = new Size(300, 25),
-                Font = new Font("Segoe UI", 10),
-                PlaceholderText = "Nhập tên, email ứng viên..."
-            };
-
-            var btnSearch = new Button { Text = "🔍 Tìm kiếm", Location = new Point(330, 59), Size = new Size(100, 28), BackColor = Color.FromArgb(41, 128, 185), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
-            btnSearch.FlatAppearance.BorderSize = 0;
-
-            // 3. Phân quyền nút bấm dựa vào _session
-            bool isManager = UIHelper.IsHROrAdmin(_session);
-
-            var btnAdd = new Button { Text = "➕ Thêm mới", Location = new Point(440, 59), Size = new Size(100, 28), BackColor = Color.FromArgb(46, 204, 113), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Visible = isManager };
-            btnAdd.FlatAppearance.BorderSize = 0;
-
-            var btnEdit = new Button { Text = "✏️ Sửa", Location = new Point(550, 59), Size = new Size(80, 28), BackColor = Color.FromArgb(241, 196, 15), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Visible = isManager };
-            btnEdit.FlatAppearance.BorderSize = 0;
-
-            var btnDelete = new Button { Text = "🗑️ Xóa", Location = new Point(640, 59), Size = new Size(80, 28), BackColor = Color.FromArgb(231, 76, 60), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Visible = isManager };
-            btnDelete.FlatAppearance.BorderSize = 0;
-
-            var btnConvertToEmployee = new Button { Text = "👤 Thành nhân viên", Location = new Point(730, 59), Size = new Size(140, 28), BackColor = Color.FromArgb(155, 89, 182), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Visible = isManager };
-            btnConvertToEmployee.FlatAppearance.BorderSize = 0;
-
-            // 4. Bảng Dữ liệu (Dùng UIHelper)
             var dgv = UIHelper.CreateStyledDataGridView("dgvUngVien");
-            dgv.Location = new Point(20, 100);
-            dgv.Size = new Size(this.Width - 40, this.Height - 120);
-            dgv.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
+            dgv.Location = new Point(20, 153);
+            dgv.Size = new Size(Math.Max(0, Width - 40), Math.Max(0, Height - 173));
 
             // Mapping cột theo cấu trúc DB bạn vừa gửi
             dgv.DataBindingComplete += (s, e) =>
@@ -342,14 +318,7 @@ namespace HRM.GUI.Forms.Main.UngVien
             };
 
             // Add các control vào UserControl
-            this.Controls.Add(lblTitle);
-            this.Controls.Add(txtSearch);
-            this.Controls.Add(btnSearch);
-            this.Controls.Add(btnAdd);
-            this.Controls.Add(btnEdit);
-            this.Controls.Add(btnDelete);
-            this.Controls.Add(btnConvertToEmployee);
-            this.Controls.Add(dgv);
+            Controls.AddRange([lblTitle, toolbar, dgv]);
 
             // Load dữ liệu lần đầu
             try

@@ -8,7 +8,7 @@ using Xunit;
 
 namespace HRM.Tests.Regression.Bugs;
 
-[Trait("Category", "RegressionBug")]
+[Trait("Category", "HarnessCheck")]
 public class F02_SalaryHistoryOverwriteTests
 {
     /// <summary>
@@ -74,11 +74,10 @@ public class F02_SalaryHistoryOverwriteTests
         nhanVienRepoMock.Setup(r => r.GetByIdAsync(maNhanVien))
             .ReturnsAsync(nhanVienMoi);
 
-        var bangLuongRepoMock = new Mock<IBangLuongRepository>();
         var chamCongRepoMock = new Mock<IChamCongRepository>();
 
         var bangLuongService = new BangLuongService(
-            bangLuongRepoMock.Object,
+            new BangLuongRepository(db),
             nhanVienRepoMock.Object,
             chamCongRepoMock.Object,
             db);
@@ -91,5 +90,8 @@ public class F02_SalaryHistoryOverwriteTests
         // Trên baseline: Code cập nhật đè lên thành 15.000.000m -> Test sẽ FAIL trên baseline.
         var pastPayrollAfterSync = await db.BangLuong.FirstAsync(b => b.MaBangLuong == 101);
         Assert.Equal(luongCuThang1, pastPayrollAfterSync.LuongCoBan);
+        var historicalPayslip = Assert.Single(await bangLuongService.GetBangLuongAsync(1, 2026, true, 0));
+        Assert.Equal(luongCuThang1, historicalPayslip.LuongCoBan);
+        Assert.Equal(luongCuThang1, historicalPayslip.LuongThucNhan);
     }
 }

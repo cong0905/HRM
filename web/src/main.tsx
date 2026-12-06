@@ -1,8 +1,18 @@
+import "core-js/actual/structured-clone";
+import "core-js/actual/array/at";
+import "core-js/actual/array/flat";
+import "core-js/actual/array/flat-map";
+import "core-js/actual/object/has-own";
+import "core-js/actual/object/from-entries";
+import "core-js/actual/promise/all-settled";
+import "core-js/actual/string/replace-all";
+import "core-js/actual/string/match-all";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ConfigProvider } from "antd";
+import { legacyLogicalPropertiesTransformer, StyleProvider } from "@ant-design/cssinjs";
 import viVN from "antd/locale/vi_VN";
 import { AuthProvider } from "./context/AuthContext";
 import { App } from "./App";
@@ -24,8 +34,13 @@ if (!rootElement) {
   throw new Error("Root element not found in DOM");
 }
 
+const supportsWhere = CSS.supports("selector(:where(*))");
+const supportsLogicalMargins = CSS.supports("margin-inline-start", "1px");
+
 ReactDOM.createRoot(rootElement).render(
   <React.StrictMode>
+    <StyleProvider hashPriority={supportsWhere ? "low" : "high"}
+      transformers={supportsLogicalMargins ? [] : [legacyLogicalPropertiesTransformer]}>
     <ConfigProvider
       locale={viVN}
       theme={{
@@ -34,9 +49,9 @@ ReactDOM.createRoot(rootElement).render(
           colorText: "#20252b",
           colorTextSecondary: "#626b77",
           colorBorder: "#e3e6eb",
-          colorBgLayout: "#f7f8fa",
-          controlHeight: 36,
-          borderRadius: 4,
+          colorBgLayout: "#edf1f6",
+          controlHeight: 38,
+          borderRadius: 6,
           fontFamily: "'Segoe UI', system-ui, sans-serif",
         },
       }}
@@ -49,5 +64,6 @@ ReactDOM.createRoot(rootElement).render(
         </BrowserRouter>
       </QueryClientProvider>
     </ConfigProvider>
+    </StyleProvider>
   </React.StrictMode>
 );

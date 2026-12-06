@@ -10,12 +10,30 @@ namespace HRM.Next.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/attendance")]
-public sealed class AttendanceController(IAttendanceService attendanceService) : ControllerBase
+public sealed class AttendanceController(IAttendanceService attendanceService, IAttendanceNetworks networks) : ControllerBase
 {
     private ObjectResult ProblemResult(int status, string code) =>
         new(ApiProblems.Create(HttpContext, status, code)) { StatusCode = status, ContentTypes = { "application/problem+json" } };
 
     private ObjectResult Missing(string code) => ProblemResult(404, code);
+
+    [HttpGet("me/network", Name = "GetOwnAttendanceNetwork")]
+    [Authorize(Policy = HrmPolicies.AttendanceReadOwn)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType<AttendanceNetworkStatus>(200)]
+    [ProducesResponseType<ProblemDetails>(401)]
+    [ProducesResponseType<ProblemDetails>(403)]
+    public Task<AttendanceNetworkStatus> GetOwnNetwork(CancellationToken token) =>
+        networks.GetClockStatusAsync(HttpContext.Connection.RemoteIpAddress, token);
+
+    [HttpGet("me/shift", Name = "GetOwnAttendanceShift")]
+    [Authorize(Policy = HrmPolicies.AttendanceReadOwn)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType<AttendanceShiftResponse>(200)]
+    [ProducesResponseType<ProblemDetails>(401)]
+    [ProducesResponseType<ProblemDetails>(403)]
+    [ProducesResponseType<ProblemDetails>(422)]
+    public Task<AttendanceShiftResponse> GetOwnShift(CancellationToken token) => attendanceService.GetOwnShiftAsync(token);
 
     [HttpGet(Name = "ListAttendance")]
     [Authorize(Policy = HrmPolicies.AttendanceReadAll)]
@@ -63,9 +81,10 @@ public sealed class AttendanceController(IAttendanceService attendanceService) :
     public async Task<ActionResult<PagedResult<AttendanceDayResponse>>> GetOwnHistory(
         CancellationToken token,
         [FromQuery, Range(1, int.MaxValue)] int page = 1,
-        [FromQuery, Range(1, 100)] int pageSize = 20)
+        [FromQuery, Range(1, 100)] int pageSize = 20,
+        [FromQuery] DateOnly? from = null, [FromQuery] DateOnly? to = null)
     {
-        var result = await attendanceService.GetOwnHistoryAsync(page, pageSize, token);
+        var result = await attendanceService.GetOwnHistoryAsync(page, pageSize, from, to, token);
         return Ok(result);
     }
 
@@ -95,7 +114,8 @@ public sealed class AttendanceController(IAttendanceService attendanceService) :
         [FromHeader(Name = "Idempotency-Key"), Required] string idempotencyKey,
         CancellationToken token)
     {
-        var result = await attendanceService.CheckInAsync(request ?? new AttendanceCommandRequest(), idempotencyKey ?? string.Empty, token);
+        var result = await attendanceService.CheckInAsync(request ?? new AttendanceCommandRequest(), idempotencyKey ?? string.Empty,
+            HttpContext.Connection.RemoteIpAddress, token);
         return Ok(result);
     }
 
@@ -112,9 +132,27 @@ public sealed class AttendanceController(IAttendanceService attendanceService) :
         [FromHeader(Name = "Idempotency-Key"), Required] string idempotencyKey,
         CancellationToken token)
     {
-        var result = await attendanceService.CheckOutAsync(request ?? new AttendanceCommandRequest(), idempotencyKey ?? string.Empty, token);
+        var result = await attendanceService.CheckOutAsync(request ?? new AttendanceCommandRequest(), idempotencyKey ?? string.Empty,
+            HttpContext.Connection.RemoteIpAddress, token);
         return Ok(result);
     }
+
+    [HttpPost("employees/{employeeId:guid}/days/{day}", Name = "RecordAttendance")]
+    [Authorize(Policy = HrmPolicies.AttendanceManage)]
+    [ProducesResponseType<AttendanceDayResponse>(200)]
+    [ProducesResponseType<ProblemDetails>(400)]
+    [ProducesResponseType<ProblemDetails>(401)]
+    [ProducesResponseType<ProblemDetails>(403)]
+    [ProducesResponseType<ProblemDetails>(404)]
+    [ProducesResponseType<ProblemDetails>(409)]
+    [ProducesResponseType<ProblemDetails>(422)]
+    public async Task<ActionResult<AttendanceDayResponse>> Record(
+        Guid employeeId,
+        DateOnly day,
+        [FromBody] RecordAttendanceRequest request,
+        [FromHeader(Name = "Idempotency-Key"), Required] string idempotencyKey,
+        CancellationToken token) =>
+        Ok(await attendanceService.RecordAsync(employeeId, day, request, idempotencyKey, token));
 
     [HttpPost("employees/{employeeId:guid}/days/{day}/adjust", Name = "AdjustAttendance")]
     [Authorize(Policy = HrmPolicies.AttendanceManage)]

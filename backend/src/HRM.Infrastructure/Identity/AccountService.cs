@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
 using HRM.Next.Infrastructure.Notifications;
+using HRM.Next.Infrastructure.Attendance;
 using HRM.Next.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -52,7 +53,7 @@ public sealed class AccountService(HrmDbContext db, UserManager<HrmUser> users, 
         await using var transaction = await db.Database.BeginTransactionAsync(token);
         var user = await LockUserAsync(found.Id, token);
         if (user is null || !user.IsActive || await users.IsLockedOutAsync(user) ||
-            await db.EmployeeProfiles.AnyAsync(e => e.UserId == user.Id && e.Status == "DaNghiViec", token))
+            await db.EmployeeProfiles.AnyAsync(e => e.UserId == user.Id && (e.Status == "DaNghiViec" || e.Status == "DinhChi"), token))
         {
             missing.Verify(password);
             await transaction.CommitAsync(token);
@@ -98,7 +99,7 @@ public sealed class AccountService(HrmDbContext db, UserManager<HrmUser> users, 
         return db.AccountSessions.Where(s => s.Id == sessionId && s.UserId == userId && !s.Revoked && s.ExpiresUtc > now
             && s.SecurityStamp == stamp && db.Users.Any(u => u.Id == s.UserId && u.IsActive && u.SecurityStamp == stamp
                 && (u.LockoutEnd == null || u.LockoutEnd <= now)
-                && !db.EmployeeProfiles.Any(e => e.UserId == u.Id && e.Status == "DaNghiViec")));
+                && !db.EmployeeProfiles.Any(e => e.UserId == u.Id && (e.Status == "DaNghiViec" || e.Status == "DinhChi"))));
     }
 
     public Task<bool> IsValidAsync(ClaimsPrincipal principal, CancellationToken token) => ValidSession(principal).AnyAsync(token);
@@ -111,7 +112,7 @@ public sealed class AccountService(HrmDbContext db, UserManager<HrmUser> users, 
         await using var transaction = await db.Database.BeginTransactionAsync(token);
         var user = await LockUserAsync(userId, token);
         if (user is null || !user.IsActive || user.SecurityStamp != principal.FindFirstValue("AspNet.Identity.SecurityStamp") ||
-            await db.EmployeeProfiles.AnyAsync(e => e.UserId == user.Id && e.Status == "DaNghiViec", token)) return null;
+            await db.EmployeeProfiles.AnyAsync(e => e.UserId == user.Id && (e.Status == "DaNghiViec" || e.Status == "DinhChi"), token)) return null;
         var next = Guid.NewGuid();
         // Atomic compare-and-swap: two concurrent refreshes cannot both consume the same version.
         var affected = await ValidSession(principal).Where(s => s.RefreshVersion == previous)
@@ -126,7 +127,7 @@ public sealed class AccountService(HrmDbContext db, UserManager<HrmUser> users, 
     public async Task ForgotPasswordAsync(string email, CancellationToken token)
     {
         var user = await users.FindByEmailAsync(email.Trim());
-        if (user is not null && user.IsActive && !await db.EmployeeProfiles.AnyAsync(e => e.UserId == user.Id && e.Status == "DaNghiViec", token))
+        if (user is not null && user.IsActive && !await db.EmployeeProfiles.AnyAsync(e => e.UserId == user.Id && (e.Status == "DaNghiViec" || e.Status == "DinhChi"), token))
         {
             // Queue into transactional outbox; dispatch by EmailOutboxWorker.
             // The token is embedded in the reset URL inside the email body — NEVER logged here.
@@ -152,7 +153,7 @@ public sealed class AccountService(HrmDbContext db, UserManager<HrmUser> users, 
         await using var transaction = await db.Database.BeginTransactionAsync(token);
         var user = await LockUserAsync(id, token);
         if (user is null) return false;
-        if (await db.EmployeeProfiles.AnyAsync(e => e.UserId == id && e.Status == "DaNghiViec", token)) return false;
+        if (await db.EmployeeProfiles.AnyAsync(e => e.UserId == id && (e.Status == "DaNghiViec" || e.Status == "DinhChi"), token)) return false;
         IdentityResult result;
         if (activate)
         {
@@ -195,10 +196,45 @@ public sealed class AccountService(HrmDbContext db, UserManager<HrmUser> users, 
         await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(token) : null;
         var user = await LockUserAsync(id, token);
         if (user is null) return false;
-        if (disable) user.IsActive = false;
-        if (!(await users.UpdateSecurityStampAsync(user)).Succeeded) return false;
-        await RevokeRowsAsync(id, token);
+        if (disable)
+        {
+            user.IsActive = false;
+            user.IsAdministrativelyLocked = false;
+        }
+        if (!await SaveStateAndRevokeAsync(user, token)) return false;
         if (transaction is not null) await transaction.CommitAsync(token);
+        return true;
+    }
+
+    // Administrative flows run inside the same transaction as their audit event.
+    public async Task<bool> DisableByAdminAsync(Guid id, CancellationToken token)
+    {
+        var user = await LockUserAsync(id, token);
+        if (user is null || !user.IsActive) return false;
+        user.IsActive = false;
+        user.IsAdministrativelyLocked = true;
+        return await SaveStateAndRevokeAsync(user, token);
+    }
+
+    public async Task<bool> EnableByAdminAsync(Guid id, CancellationToken token)
+    {
+        var employeeId = await db.EmployeeProfiles.AsNoTracking().Where(e => e.UserId == id)
+            .Select(e => (Guid?)e.Id).SingleOrDefaultAsync(token);
+        if (employeeId.HasValue) await AttendanceLocks.EmployeeAsync(db, employeeId.Value, token);
+        var user = await LockUserAsync(id, token);
+        if (user is null || user.IsActive || !user.IsAdministrativelyLocked || string.IsNullOrEmpty(user.PasswordHash) ||
+            await db.EmployeeProfiles.AnyAsync(e => e.UserId == id && (e.Status == "DaNghiViec" || e.Status == "DinhChi"), token))
+            return false;
+
+        user.IsActive = true;
+        user.IsAdministrativelyLocked = false;
+        return await SaveStateAndRevokeAsync(user, token);
+    }
+
+    private async Task<bool> SaveStateAndRevokeAsync(HrmUser user, CancellationToken token)
+    {
+        if (!(await users.UpdateSecurityStampAsync(user)).Succeeded) return false;
+        await RevokeRowsAsync(user.Id, token);
         return true;
     }
 }

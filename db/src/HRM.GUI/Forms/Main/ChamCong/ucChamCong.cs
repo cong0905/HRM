@@ -9,44 +9,70 @@ namespace HRM.GUI.Forms.Main.ChamCong
     {
         private readonly IChamCongService _chamCongService;
         private readonly UserSessionDTO? _session;
+        private readonly bool? _teamView;
 
         public ucChamCong() : this(null) { }
 
-        public ucChamCong(UserSessionDTO? session)
+        public ucChamCong(UserSessionDTO? session) : this(session, null) { }
+
+        internal ucChamCong(UserSessionDTO? session, bool? teamView)
         {
             InitializeComponent();
             Dock = DockStyle.Fill;
             _session = session;
+            _teamView = teamView;
             if (UIHelper.IsDesignTime())
             {
                 _chamCongService = null!;
                 return;
             }
             _chamCongService = Program.ServiceProvider.GetRequiredService<IChamCongService>();
-            Load += async (_, _) => await LoadView();
+            Load += async (_, _) => await LoadContentAsync();
         }
 
-        private async Task LoadView()
+        private async Task LoadContentAsync()
         {
             if (_session == null) return;
+            var isAdmin = !frmMain.SharedMode && UIHelper.IsAdmin(_session);
+            if (_teamView is null && _session.CanReadTeamAttendance && _session.CanReadOwnAttendance)
+            {
+                var tabs = new TabControl { Dock = DockStyle.Fill };
+                var team = new TabPage("Quản lý chấm công");
+                team.Controls.Add(new ucChamCong(_session, teamView: true));
+                var own = new TabPage("Chấm công của tôi");
+                own.Controls.Add(new ucChamCong(_session, teamView: false));
+                tabs.TabPages.AddRange([team, own]);
+                Controls.Add(tabs);
+                return;
+            }
 
-            var isAdmin = UIHelper.IsAdmin(_session);
-            var cardBorder = Color.FromArgb(215, 222, 232);
+            await LoadView(_teamView ?? (isAdmin || _session.CanReadTeamAttendance), isAdmin);
+        }
+
+        private async Task LoadView(bool teamView, bool isAdmin)
+        {
+            if (_session == null) return;
+            var canManage = teamView && (isAdmin || _session.CanManageAttendance);
+            var canManageNetworks = teamView && (isAdmin || _session.CanManageAttendanceNetworks);
+            var cardBorder = HrmTheme.Line;
+            BackColor = HrmTheme.Canvas;
 
             var lblModuleTitle = new Label
             {
-                Text = isAdmin
-                    ? "Hệ thống chấm công HRM — Quản trị (toàn công ty)"
-                    : "Hệ thống chấm công HRM",
-                Font = new Font("Segoe UI", 15f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(25, 55, 95),
+                Text = teamView ? "Quản lý chấm công" : "Chấm công của tôi",
+                Font = new Font("Segoe UI", 18f, FontStyle.Bold),
+                ForeColor = HrmTheme.Navy,
                 AutoSize = true,
                 Location = new Point(20, 12)
             };
 
-            const int quickTop = 46;
+            const int quickTop = 52;
             const int quickHeight = 146;
-            var histTop = isAdmin ? quickTop : quickTop + quickHeight + 14;
+            var histTop = teamView ? 139 : quickTop + quickHeight + 13;
+            var metrics = HrmTheme.CreateMetrics(["Bản ghi", "Có giờ vào", "Đã ra ca", "Thiếu giờ ra"], out var metricsValues);
+            metrics.SetBounds(20, 52, Math.Max(0, Width - 40), 75);
+            metrics.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            metrics.Visible = teamView;
 
             var pnlQuickOuter = new Panel
             {
@@ -102,6 +128,7 @@ namespace HRM.GUI.Forms.Main.ChamCong
             var btnCheckIn = new Button
             {
                 Text = "VÀO CA",
+                Enabled = false,
                 Size = new Size(100, 34),
                 BackColor = Color.FromArgb(39, 174, 96),
                 ForeColor = Color.White,
@@ -110,11 +137,12 @@ namespace HRM.GUI.Forms.Main.ChamCong
                 Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold),
                 TextAlign = ContentAlignment.MiddleCenter
             };
-            btnCheckIn.FlatAppearance.BorderSize = 0;
+            StyleClockButton(btnCheckIn, primary: true);
 
             var btnTanCa = new Button
             {
                 Text = "TAN CA",
+                Enabled = false,
                 Size = new Size(100, 34),
                 BackColor = Color.FromArgb(230, 126, 52),
                 ForeColor = Color.White,
@@ -123,7 +151,28 @@ namespace HRM.GUI.Forms.Main.ChamCong
                 Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold),
                 TextAlign = ContentAlignment.MiddleCenter
             };
-            btnTanCa.FlatAppearance.BorderSize = 0;
+            StyleClockButton(btnTanCa);
+            var btnCheckNetwork = new Button
+            {
+                Text = "Kiểm tra lại mạng",
+                Size = new Size(142, 34),
+                Margin = new Padding(8, 0, 0, 0)
+            };
+            HrmTheme.StyleButton(btnCheckNetwork);
+
+            static void StyleClockButton(Button button, bool primary = false)
+            {
+                void UpdateStyle()
+                {
+                    HrmTheme.StyleButton(button, primary);
+                    if (button.Enabled) return;
+                    button.BackColor = HrmTheme.Canvas;
+                    button.ForeColor = HrmTheme.Muted;
+                    button.Cursor = Cursors.Default;
+                }
+                button.EnabledChanged += (_, _) => UpdateStyle();
+                UpdateStyle();
+            }
 
             var pnlTopActions = new FlowLayoutPanel
             {
@@ -134,19 +183,20 @@ namespace HRM.GUI.Forms.Main.ChamCong
                 Margin = new Padding(0),
                 Padding = new Padding(0),
                 BackColor = Color.Transparent,
-                Visible = !isAdmin
+                Visible = !teamView
             };
             btnCheckIn.Margin = new Padding(0, 0, 8, 0);
             btnTanCa.Margin = new Padding(0);
             pnlTopActions.Controls.Add(btnCheckIn);
             pnlTopActions.Controls.Add(btnTanCa);
+            pnlTopActions.Controls.Add(btnCheckNetwork);
 
             var lblQuickFooter = new Label
             {
-                Text = "Vào trước 08:30, ra sau 17:00",
+                Text = "Đang tải giờ ca làm…",
                 AutoSize = true,
                 Font = new Font("Segoe UI", 8.25f),
-                ForeColor = Color.FromArgb(140, 148, 160)
+                ForeColor = HrmTheme.Muted
             };
 
             void LayoutQuickCard()
@@ -154,23 +204,20 @@ namespace HRM.GUI.Forms.Main.ChamCong
                 const int pad = 18;
                 lblStatus.Width = Math.Max(260, pnlQuick.Width - 36);
                 lblQuickFooter.Location = new Point(pnlQuick.Width - lblQuickFooter.Width - pad, pnlQuick.Height - 22);
-            }
-
-            void LayoutTopActions()
-            {
-                if (isAdmin || pnlTopActions.IsDisposed)
-                    return;
-
-                pnlTopActions.Location = new Point(
-                    Math.Max(20, ClientSize.Width - pnlTopActions.Width - 20),
-                    quickTop + 8);
+                if (!teamView)
+                {
+                    var rightAligned = pnlQuick.ClientSize.Width - pnlTopActions.PreferredSize.Width - pad;
+                    pnlTopActions.Location = new Point(Math.Max(pad, rightAligned), 8);
+                    lblQuickSection.Visible = pnlTopActions.Left > lblQuickSection.Right + 8;
+                }
             }
 
             pnlQuick.Resize += (_, _) => LayoutQuickCard();
-            Resize += (_, _) => LayoutTopActions();
-            pnlQuickOuter.Visible = !isAdmin;
+            pnlQuickOuter.Visible = !teamView;
 
-            if (!isAdmin)
+            var serverClock = new System.Diagnostics.Stopwatch();
+            DateTimeOffset? serverTimeInVietnam = null;
+            if (!teamView)
             {
                 var clockTimer = new System.Windows.Forms.Timer { Interval = 1000 };
                 clockTimer.Tick += (_, _) =>
@@ -181,7 +228,9 @@ namespace HRM.GUI.Forms.Main.ChamCong
                         clockTimer.Dispose();
                         return;
                     }
-                    lblClock.Text = DateTime.Now.ToString("HH:mm:ss");
+                    lblClock.Text = serverTimeInVietnam is { } sampled
+                        ? (sampled + serverClock.Elapsed).ToString("HH:mm:ss")
+                        : DateTime.Now.ToString("HH:mm:ss");
                 };
                 clockTimer.Start();
             }
@@ -190,9 +239,9 @@ namespace HRM.GUI.Forms.Main.ChamCong
             pnlQuick.Controls.Add(lblClock);
             pnlQuick.Controls.Add(lblStatus);
             pnlQuick.Controls.Add(lblQuickFooter);
+            pnlQuick.Controls.Add(pnlTopActions);
             pnlQuickOuter.Controls.Add(pnlQuick);
             LayoutQuickCard();
-            LayoutTopActions();
 
             var pnlHistOuter = new Panel
             {
@@ -214,7 +263,7 @@ namespace HRM.GUI.Forms.Main.ChamCong
             };
             var lblHistTitle = new Label
             {
-                Text = isAdmin ? "Lịch sử & Tra cứu — Toàn công ty" : "Lịch sử & Tra cứu",
+                Text = teamView ? "Lịch sử chấm công" : "Lịch sử & Tra cứu",
                 Dock = DockStyle.Fill,
                 Font = new Font("Segoe UI Semibold", 11f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(55, 65, 80),
@@ -236,138 +285,61 @@ namespace HRM.GUI.Forms.Main.ChamCong
                 e.Graphics.DrawLine(pen, 0, pnlFilter.Height - 1, pnlFilter.Width, pnlFilter.Height - 1);
             };
 
-            var flowFilter = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                Padding = new Padding(12, 10, 12, 8),
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false,
-                AutoScroll = true,
-                BackColor = Color.Transparent
-            };
+            pnlFilter.Height = canManage || canManageNetworks ? 90 : 48;
+            pnlFilter.BackColor = HrmTheme.Tint;
 
-            var lblTu = new Label
-            {
-                Text = "Từ ngày",
-                AutoSize = true,
-                Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(100, 110, 125),
-                Margin = new Padding(0, 8, 6, 0)
-            };
-            var dtpTu = new DateTimePicker
-            {
-                Format = DateTimePickerFormat.Short,
-                Width = 128,
-                Font = new Font("Segoe UI", 9.5f),
-                Margin = new Padding(0, 4, 18, 0),
-                Value = DateTime.Today.AddDays(-30)
-            };
+            var dtpTu = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd/MM/yyyy",
+                Width = 107, AccessibleName = "Từ ngày", Margin = new Padding(0, 3, 8, 0), Value = DateTime.Today.AddDays(-30) };
+            var dtpDen = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd/MM/yyyy",
+                Width = 107, AccessibleName = "Đến ngày", Margin = new Padding(0, 3, 8, 0), Value = DateTime.Today };
 
-            var lblDen = new Label
+            Button Action(string label, int width, bool primary = false)
             {
-                Text = "Đến ngày",
-                AutoSize = true,
-                Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(100, 110, 125),
-                Margin = new Padding(0, 8, 6, 0)
-            };
-            var dtpDen = new DateTimePicker
-            {
-                Format = DateTimePickerFormat.Short,
-                Width = 128,
-                Font = new Font("Segoe UI", 9.5f),
-                Margin = new Padding(0, 4, 18, 0),
-                Value = DateTime.Today
-            };
+                var button = new Button { Text = label, Size = new Size(width, 32), Margin = new Padding(0, 0, 8, 0) };
+                HrmTheme.StyleButton(button, primary);
+                return button;
+            }
+            var btnLoadHistory = Action("Áp dụng", 77);
+            var today = Action("Hôm nay", 77);
+            var thisMonth = Action("Tháng này", 88);
+            var dates = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, WrapContents = false,
+                Padding = new Padding(12, 7, 0, 0) };
+            Label DateLabel(string text) => new() { Text = text, AutoSize = true, ForeColor = HrmTheme.Muted,
+                Margin = new Padding(0, 6, 5, 0) };
+            dates.Controls.AddRange([DateLabel("Từ ngày"), dtpTu, DateLabel("Đến ngày"), dtpDen, btnLoadHistory, today, thisMonth]);
+            pnlFilter.Controls.Add(dates);
 
-            var btnLoadHistory = new Button
-            {
-                Text = "🔄  Tải lịch sử",
-                Size = new Size(132, 32),
-                BackColor = Color.FromArgb(41, 128, 185),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand,
-                Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold),
-                Margin = new Padding(4, 4, 0, 0)
-            };
-            btnLoadHistory.FlatAppearance.BorderSize = 0;
-            var btnLoadBase = Color.FromArgb(41, 128, 185);
-            var btnLoadHover = Color.FromArgb(52, 152, 219);
-            btnLoadHistory.MouseEnter += (_, _) => btnLoadHistory.BackColor = btnLoadHover;
-            btnLoadHistory.MouseLeave += (_, _) => btnLoadHistory.BackColor = btnLoadBase;
-
-            Button? btnSuaChamCong = null;
             Button? btnThemChamCong = null;
+            Button? btnSuaChamCong = null;
             Button? btnWhitelist = null;
-            if (isAdmin)
+            if (canManage || canManageNetworks)
             {
-                var btnThemBase = Color.FromArgb(39, 174, 96);
-                var btnThemHover = Color.FromArgb(46, 204, 113);
-                btnThemChamCong = new Button
+                var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, WrapContents = false,
+                    Padding = new Padding(12, 4, 0, 0) };
+                if (canManage)
                 {
-                    Text = "➕  Thêm chấm công bù",
-                    Size = new Size(168, 32),
-                    BackColor = btnThemBase,
-                    ForeColor = Color.White,
-                    FlatStyle = FlatStyle.Flat,
-                    Cursor = Cursors.Hand,
-                    Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold),
-                    Margin = new Padding(8, 4, 0, 0)
-                };
-                btnThemChamCong.FlatAppearance.BorderSize = 0;
-                btnThemChamCong.MouseEnter += (_, _) => btnThemChamCong!.BackColor = btnThemHover;
-                btnThemChamCong.MouseLeave += (_, _) => btnThemChamCong!.BackColor = btnThemBase;
-
-                var btnSuaBase = Color.FromArgb(241, 196, 15);
-                var btnSuaHover = Color.FromArgb(243, 209, 73);
-                btnSuaChamCong = new Button
+                    btnThemChamCong = Action("Thêm công bù", 126, true);
+                    btnSuaChamCong = Action("Sửa bản ghi", 108);
+                    actions.Controls.AddRange([btnThemChamCong, btnSuaChamCong]);
+                }
+                if (canManageNetworks)
                 {
-                    Text = "✏️  Sửa bản ghi",
-                    Size = new Size(132, 32),
-                    BackColor = btnSuaBase,
-                    ForeColor = Color.White,
-                    FlatStyle = FlatStyle.Flat,
-                    Cursor = Cursors.Hand,
-                    Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold),
-                    Margin = new Padding(8, 4, 0, 0)
-                };
-                btnSuaChamCong.FlatAppearance.BorderSize = 0;
-                btnSuaChamCong.MouseEnter += (_, _) => btnSuaChamCong!.BackColor = btnSuaHover;
-                btnSuaChamCong.MouseLeave += (_, _) => btnSuaChamCong!.BackColor = btnSuaBase;
-
-                var btnWhitelistBase = Color.FromArgb(108, 92, 231);
-                var btnWhitelistHover = Color.FromArgb(125, 108, 245);
-                btnWhitelist = new Button
-                {
-                    Text = "🌐  Whitelist mạng",
-                    Size = new Size(170, 32),
-                    BackColor = btnWhitelistBase,
-                    ForeColor = Color.White,
-                    FlatStyle = FlatStyle.Flat,
-                    Cursor = Cursors.Hand,
-                    Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold),
-                    Margin = new Padding(8, 4, 0, 0)
-                };
-                btnWhitelist.FlatAppearance.BorderSize = 0;
-                btnWhitelist.MouseEnter += (_, _) => btnWhitelist!.BackColor = btnWhitelistHover;
-                btnWhitelist.MouseLeave += (_, _) => btnWhitelist!.BackColor = btnWhitelistBase;
+                    btnWhitelist = Action("Mạng được phép", 128);
+                    actions.Controls.Add(btnWhitelist);
+                }
+                pnlFilter.Controls.Add(actions);
             }
 
-            flowFilter.Controls.Add(lblTu);
-            flowFilter.Controls.Add(dtpTu);
-            flowFilter.Controls.Add(lblDen);
-            flowFilter.Controls.Add(dtpDen);
-            flowFilter.Controls.Add(btnLoadHistory);
-            if (btnThemChamCong != null)
-                flowFilter.Controls.Add(btnThemChamCong);
-            if (btnSuaChamCong != null)
-                flowFilter.Controls.Add(btnSuaChamCong);
-            if (btnWhitelist != null)
-                flowFilter.Controls.Add(btnWhitelist);
-            pnlFilter.Controls.Add(flowFilter);
-
             var dgv = UIHelper.CreateChamCongHistoryGrid("dgvChamCong");
+            dgv.CellFormatting += (_, args) =>
+            {
+                if (args.RowIndex < 0 || dgv.Columns[args.ColumnIndex].DataPropertyName != "TrangThai" ||
+                    args.Value is not string status || args.CellStyle is null) return;
+                bool needsAttention = status.Contains("muộn", StringComparison.CurrentCultureIgnoreCase) ||
+                    status.Contains("thiếu", StringComparison.CurrentCultureIgnoreCase);
+                args.CellStyle.BackColor = needsAttention ? Color.FromArgb(255, 251, 235) : HrmTheme.Tint;
+                args.CellStyle.ForeColor = needsAttention ? Color.FromArgb(146, 64, 14) : HrmTheme.Navy;
+            };
 
             pnlHistInner.Controls.Add(dgv);
             pnlHistInner.Controls.Add(pnlFilter);
@@ -375,27 +347,34 @@ namespace HRM.GUI.Forms.Main.ChamCong
             pnlHistOuter.Controls.Add(pnlHistInner);
 
             UIHelper.WireChamCongHistoryTimeCellFormatting(dgv);
-            dgv.DataBindingComplete += (_, _) => UIHelper.ApplyChamCongHistoryColumns(dgv, isAdmin);
+            dgv.DataBindingComplete += (_, _) => UIHelper.ApplyChamCongHistoryColumns(dgv, teamView);
 
+            var loadRevision = 0;
             async Task LoadGridAsync()
             {
+                var revision = ++loadRevision;
                 try
                 {
-                    List<ChamCongDTO> data = isAdmin
+                    List<ChamCongDTO> data = teamView
                         ? await _chamCongService.GetAllInPeriodAsync(dtpTu.Value, dtpDen.Value)
                         : await _chamCongService.GetHistoryAsync(_session.MaNhanVien, dtpTu.Value, dtpDen.Value);
-                    dgv.DataSource = null;
+                    if (IsDisposed || Disposing || revision != loadRevision) return;
                     dgv.DataSource = data;
+                    metricsValues[0].Text = data.Count.ToString("N0");
+                    metricsValues[1].Text = data.Count(row => row.GioVao.HasValue).ToString("N0");
+                    metricsValues[2].Text = data.Count(row => row.GioRa.HasValue).ToString("N0");
+                    metricsValues[3].Text = data.Count(row => row.GioVao.HasValue && !row.GioRa.HasValue).ToString("N0");
                 }
                 catch (Exception ex)
                 {
+                    if (IsDisposed || Disposing || revision != loadRevision) return;
                     MessageBox.Show($"Lỗi tải lịch sử: {ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
 
             async Task TryOpenChamCongEditAsync(ChamCongDTO? rowDto = null)
             {
-                if (!isAdmin) return;
+                if (!canManage) return;
 
                 var dto = rowDto;
                 if (dto == null)
@@ -414,7 +393,7 @@ namespace HRM.GUI.Forms.Main.ChamCong
                     await LoadGridAsync();
             }
 
-            if (isAdmin)
+            if (canManage)
             {
                 btnThemChamCong!.Click += async (_, _) =>
                 {
@@ -430,32 +409,60 @@ namespace HRM.GUI.Forms.Main.ChamCong
                     await TryOpenChamCongEditAsync(dto);
                 };
                 btnSuaChamCong!.Click += async (_, _) => await TryOpenChamCongEditAsync();
-                btnWhitelist!.Click += async (_, _) =>
+            }
+            if (btnWhitelist is not null)
+            {
+                btnWhitelist.Click += (_, _) =>
                 {
                     using var dlg = new frmWhitelistMangChamCong(_chamCongService);
                     dlg.ShowDialog(FindForm());
-                    await RefreshTodayAsync();
                 };
             }
 
             async Task RefreshTodayAsync()
             {
-                if (isAdmin) return;
+                if (teamView || !btnCheckNetwork.Enabled) return;
+                btnCheckNetwork.Enabled = false;
+                btnCheckIn.Enabled = false;
+                btnTanCa.Enabled = false;
                 try
                 {
+                    var schedule = await _chamCongService.GetTodayShiftAsync();
+                    if (schedule is not null)
+                    {
+                        serverTimeInVietnam = schedule.ServerTimeUtc.ToOffset(TimeSpan.FromHours(7));
+                        serverClock.Restart();
+                        lblClock.Text = serverTimeInVietnam.Value.ToString("HH:mm:ss");
+                    }
+                    lblQuickFooter.Text = schedule switch
+                    {
+                        null => "Chưa có giờ ca từ máy chủ.",
+                        { CalendarConfigured: false } => "Chưa cấu hình lịch làm việc.",
+                        { Shift: { } shift } => $"Ca làm {shift.StartsAt:HH\\:mm} – {shift.EndsAt:HH\\:mm}",
+                        _ => "Hôm nay là ngày nghỉ theo lịch."
+                    };
+                    LayoutQuickCard();
+
                     if (!await _chamCongService.IsCurrentNetworkAllowedAsync())
                     {
-                        lblStatus.Text = "Mạng hiện tại không nằm trong whitelist công ty. Bạn không thể chấm công.";
+                        lblStatus.Text = "Mạng hiện tại chưa được phép chấm công. Hãy kết nối mạng công ty rồi kiểm tra lại.";
                         btnCheckIn.Enabled = false;
                         btnTanCa.Enabled = false;
                         return;
                     }
 
-                    if (await _chamCongService.HasApprovedLeaveOnDateAsync(_session.MaNhanVien, DateTime.Today))
+                    if (schedule?.ApprovedLeave ??
+                        await _chamCongService.HasApprovedLeaveOnDateAsync(_session.MaNhanVien, DateTime.Today))
                     {
                         lblStatus.Text = "Hôm nay: Bạn có đơn nghỉ phép đã duyệt — không cần chấm công vào/tan ca.";
                         btnCheckIn.Enabled = false;
                         btnTanCa.Enabled = false;
+                        return;
+                    }
+
+                    if (schedule is { CalendarConfigured: false })
+                    {
+                        lblStatus.Text = "Hôm nay chưa có lịch làm việc áp dụng. Hãy liên hệ quản trị viên.";
                         return;
                     }
 
@@ -486,9 +493,16 @@ namespace HRM.GUI.Forms.Main.ChamCong
                 catch (Exception ex)
                 {
                     lblStatus.Text = "Lỗi: " + ex.Message;
+                    lblQuickFooter.Text = "Không thể tải giờ ca làm.";
+                    LayoutQuickCard();
+                }
+                finally
+                {
+                    btnCheckNetwork.Enabled = true;
                 }
             }
 
+            btnCheckNetwork.Click += async (_, _) => await RefreshTodayAsync();
             btnCheckIn.Click += async (_, _) =>
             {
                 try
@@ -526,11 +540,24 @@ namespace HRM.GUI.Forms.Main.ChamCong
             };
 
             btnLoadHistory.Click += async (_, _) => await LoadGridAsync();
+            today.Click += async (_, _) =>
+            {
+                dtpTu.Value = dtpDen.Value = DateTime.Today;
+                await LoadGridAsync();
+            };
+            thisMonth.Click += async (_, _) =>
+            {
+                var day = DateTime.Today;
+                dtpTu.Value = new DateTime(day.Year, day.Month, 1);
+                dtpDen.Value = day;
+                await LoadGridAsync();
+            };
 
             Controls.Add(lblModuleTitle);
-            Controls.Add(pnlTopActions);
+            Controls.Add(metrics);
             Controls.Add(pnlQuickOuter);
             Controls.Add(pnlHistOuter);
+            LayoutQuickCard();
 
             await RefreshTodayAsync();
             await LoadGridAsync();

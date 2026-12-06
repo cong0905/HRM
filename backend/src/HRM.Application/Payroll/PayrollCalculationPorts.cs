@@ -10,7 +10,7 @@ public sealed class PayrollNotFoundException(string code) : Exception("Payroll r
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AppendSalaryRequest(DateOnly EffectiveFrom,
-    [Range(typeof(decimal),"0.01","1000000000000")] decimal MonthlyBase,
+    [Range(typeof(decimal),"0","1000000000000")] decimal MonthlyBase,
     [Required,StringLength(500,MinimumLength=10)] string Reason);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AddPayrollAdjustmentRequest(Guid EmployeeId,[Required] string Kind,

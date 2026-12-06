@@ -88,7 +88,7 @@ public sealed class LeaveService(
                 throw new LeaveAccessDeniedException("leave.self_approval_forbidden", "Approver cannot decide their own leave request.");
             var assigned = await db.HrEmployeeAssignments.AsNoTracking().AnyAsync(a =>
                 a.HrUserId == security.CurrentUserId && a.EmployeeId == employeeId.Value, token);
-            if (!assigned)
+            if (!assigned && !security.HasPermission(HrmPermissions.DesktopAdminAccess))
                 throw new LeaveAccessDeniedException("authorization.scope_forbidden", "Caller is not assigned to manage this employee.");
         }
         return await db.LeaveRecords.AsTracking().SingleAsync(l => l.Id == id, token);
@@ -146,7 +146,7 @@ public sealed class LeaveService(
             var isAssigned = await db.HrEmployeeAssignments.AsNoTracking()
                 .AnyAsync(a => a.HrUserId == security.CurrentUserId && a.EmployeeId == employeeId, token);
 
-            if (!isAssigned)
+            if (!isAssigned && !security.HasPermission(HrmPermissions.DesktopAdminAccess))
                 throw new LeaveAccessDeniedException("authorization.scope_forbidden", "Caller is not assigned to manage this employee.");
             return;
         }
@@ -189,7 +189,8 @@ public sealed class LeaveService(
             leave.DecisionReason,
             leave.DecidedAtUtc,
             leave.CancelledAtUtc,
-            leave.CancellationReason);
+            leave.CancellationReason,
+            leave.LeaveTypeCode);
 
     private static LeaveBalanceResponse MapBalance(LeaveBalance balance) =>
         new(balance.Id,
@@ -211,6 +212,7 @@ public sealed class LeaveService(
             throw new LeaveAccessDeniedException("authorization.employee_link_required", "Authenticated user is not linked to an employee profile.");
 
         LeaveMath.ValidateDates(request.StartDate, request.EndDate);
+        var leaveType = LeaveType.Find(request.LeaveTypeCode ?? "Annual");
 
         Guid keyGuid = Guid.Empty;
         string requestHash = string.Empty;
@@ -219,13 +221,16 @@ public sealed class LeaveService(
             if (!TryParseUuidV4(idempotencyKey, out keyGuid))
                 throw new RequestValidationException("idempotency.invalid_key", "A valid UUIDv4 Idempotency-Key is required.");
 
-            var canonical = JsonSerializer.Serialize(new
+            var payload = new
             {
                 employeeId = employeeId.Value,
                 startDate = request.StartDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 endDate = request.EndDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 reason = request.Reason.Trim()
-            });
+            };
+            var canonical = leaveType.UsesAnnualBalance
+                ? JsonSerializer.Serialize(payload)
+                : JsonSerializer.Serialize(new { payload.employeeId, payload.startDate, payload.endDate, payload.reason, leaveTypeCode = leaveType.Code });
             requestHash = ComputeSha256Hex(canonical);
         }
 
@@ -290,12 +295,13 @@ public sealed class LeaveService(
         if (hasOverlap)
             throw new ResourceConflictException("leave.date_overlap", "Leave request overlaps with an existing pending or approved request.");
 
-        // Check leave balance at submission time
-        var balance = await db.LeaveBalances.AsNoTracking()
-            .SingleOrDefaultAsync(b => b.EmployeeId == employeeId.Value && b.Year == request.StartDate.Year, token);
-
-        if (balance is null || balance.RemainingDays < workingDays)
-            throw new DomainRuleException("leave.insufficient_balance", "Insufficient leave balance for the requested year.");
+        if (leaveType.UsesAnnualBalance)
+        {
+            var balance = await db.LeaveBalances.AsNoTracking()
+                .SingleOrDefaultAsync(b => b.EmployeeId == employeeId.Value && b.Year == request.StartDate.Year, token);
+            if (balance is null || balance.RemainingDays < workingDays)
+                throw new DomainRuleException("leave.insufficient_balance", "Insufficient leave balance for the requested year.");
+        }
 
         var serverNow = clock.Now().ServerTimeUtc;
         var leave = new LeaveRecord
@@ -305,6 +311,7 @@ public sealed class LeaveService(
             StartDate = request.StartDate,
             EndDate = request.EndDate,
             WorkingDays = workingDays,
+            LeaveTypeCode = leaveType.Code,
             Reason = request.Reason.Trim(),
             Status = "Pending",
             CreatedAtUtc = serverNow
@@ -387,7 +394,8 @@ public sealed class LeaveService(
         return new PagedResult<LeaveRecordResponse>(items, page, pageSize, total);
     }
 
-    public async Task<PagedResult<LeaveRecordResponse>> ListRequestsAsync(Guid? employeeId, int? year, string? status, int page, int pageSize, CancellationToken token)
+    public async Task<PagedResult<LeaveRecordResponse>> ListRequestsAsync(Guid? employeeId, int? year, string? status,
+        DateOnly? from, DateOnly? to, string? keyword, int page, int pageSize, CancellationToken token)
     {
         IQueryable<LeaveRecord> query = db.LeaveRecords.AsNoTracking();
 
@@ -405,7 +413,7 @@ public sealed class LeaveService(
                     throw new LeaveAccessDeniedException("authorization.forbidden");
                 query = query.Where(l => l.EmployeeId == callerEmployeeId.Value);
             }
-            else
+            else if (!security.HasPermission(HrmPermissions.DesktopAdminAccess))
             {
                 var assignedIds = db.HrEmployeeAssignments.AsNoTracking()
                     .Where(a => a.HrUserId == security.CurrentUserId)
@@ -420,11 +428,23 @@ public sealed class LeaveService(
         if (!string.IsNullOrWhiteSpace(status))
             query = query.Where(l => l.Status == status);
 
+        if (from.HasValue && to.HasValue && from.Value > to.Value)
+            throw new RequestValidationException("leave.invalid_date_range", "Ngày kết thúc phải bằng hoặc sau ngày bắt đầu.");
+        if (from.HasValue) query = query.Where(l => l.EndDate >= from.Value);
+        if (to.HasValue) query = query.Where(l => l.StartDate <= to.Value);
+        if (!string.IsNullOrWhiteSpace(keyword))
+        {
+            var term = keyword.Trim();
+            query = query.Where(l => db.EmployeeProfiles.Any(employee => employee.Id == l.EmployeeId &&
+                (employee.EmployeeCode.Contains(term) || employee.FullName.Contains(term))));
+        }
+
         var total = await query.LongCountAsync(token);
         var offset = (page - 1) * pageSize;
 
         var items = await query
             .OrderByDescending(l => l.CreatedAtUtc)
+            .ThenByDescending(l => l.Id)
             .Skip(offset)
             .Take(pageSize)
             .Select(l => MapRecord(l))
@@ -502,43 +522,33 @@ public sealed class LeaveService(
         if (leave.WorkingDays <= 0m)
             throw new ResourceConflictException("leave.working_days_missing", "Legacy request has no valid working-day calculation; cancel and recreate it before approval.");
 
-        // Lock and read LeaveBalance with UPDLOCK, HOLDLOCK
-        var balance = await db.LeaveBalances
-            .FromSqlInterpolated($"SELECT * FROM [personnel].[LeaveBalances] WITH (UPDLOCK, HOLDLOCK) WHERE [EmployeeId] = {leave.EmployeeId} AND [Year] = {leave.StartDate.Year}")
-            .AsTracking().SingleOrDefaultAsync(token);
-
-        if (balance is null || balance.RemainingDays < leave.WorkingDays)
-            throw new ResourceConflictException("leave.insufficient_balance", "Remaining leave balance is insufficient.");
-
         var serverNow = clock.Now().ServerTimeUtc;
-        var balanceBefore = balance.RemainingDays;
+        decimal? balanceBefore = null, balanceAfter = null;
+        if (LeaveType.Find(leave.LeaveTypeCode).UsesAnnualBalance)
+        {
+            var balance = await db.LeaveBalances
+                .FromSqlInterpolated($"SELECT * FROM [personnel].[LeaveBalances] WITH (UPDLOCK, HOLDLOCK) WHERE [EmployeeId] = {leave.EmployeeId} AND [Year] = {leave.StartDate.Year}")
+                .AsTracking().SingleOrDefaultAsync(token);
+            if (balance is null || balance.RemainingDays < leave.WorkingDays)
+                throw new ResourceConflictException("leave.insufficient_balance", "Remaining leave balance is insufficient.");
 
-        balance.UsedDays += leave.WorkingDays;
-        balance.UpdatedAtUtc = serverNow;
-
-        var balanceAfter = balance.RemainingDays;
+            balanceBefore = balance.RemainingDays;
+            balance.UsedDays += leave.WorkingDays;
+            balance.UpdatedAtUtc = serverNow;
+            balanceAfter = balance.RemainingDays;
+            db.LeaveLedgerEntries.Add(new LeaveLedgerEntry
+            {
+                Id = Guid.NewGuid(), EmployeeId = leave.EmployeeId, LeaveRequestId = leave.Id,
+                Year = leave.StartDate.Year, Action = "Debit", Days = leave.WorkingDays,
+                BalanceBefore = balanceBefore.Value, BalanceAfter = balanceAfter.Value,
+                Reason = request.Reason.Trim(), ActorId = security.CurrentUserId, CreatedAtUtc = serverNow
+            });
+        }
 
         leave.Status = "Approved";
         leave.ApproverId = callerEmployeeId;
         leave.DecisionReason = request.Reason.Trim();
         leave.DecidedAtUtc = serverNow;
-
-        var ledger = new LeaveLedgerEntry
-        {
-            Id = Guid.NewGuid(),
-            EmployeeId = leave.EmployeeId,
-            LeaveRequestId = leave.Id,
-            Year = leave.StartDate.Year,
-            Action = "Debit",
-            Days = leave.WorkingDays,
-            BalanceBefore = balanceBefore,
-            BalanceAfter = balanceAfter,
-            Reason = request.Reason.Trim(),
-            ActorId = security.CurrentUserId,
-            CreatedAtUtc = serverNow
-        };
-
-        db.LeaveLedgerEntries.Add(ledger);
 
         // Flush database changes inside the transaction before recording audit
         await db.SaveChangesAsync(token);
@@ -749,8 +759,11 @@ public sealed class LeaveService(
         var isAssigned = await db.HrEmployeeAssignments.AsNoTracking()
             .AnyAsync(a => a.HrUserId == security.CurrentUserId && a.EmployeeId == request.EmployeeId, token);
 
-        if (!isAssigned && !security.IsInRole(HrmRoles.SystemAdmin))
+        if (!isAssigned && !security.IsInRole(HrmRoles.SystemAdmin) && !security.HasPermission(HrmPermissions.DesktopAdminAccess))
             throw new LeaveAccessDeniedException("authorization.scope_forbidden", "Caller is not assigned to manage this employee.");
+
+        if (decimal.Round(request.Days, 2) != request.Days)
+            throw new RequestValidationException("leave.invalid_grant_precision", "Số ngày phép có tối đa hai chữ số thập phân.");
 
         Guid keyGuid = Guid.Empty;
         string requestHash = string.Empty;
@@ -884,7 +897,7 @@ public sealed class LeaveService(
                     throw new LeaveAccessDeniedException("authorization.forbidden");
                 query = query.Where(b => b.EmployeeId == callerEmployeeId.Value);
             }
-            else
+            else if (!security.HasPermission(HrmPermissions.DesktopAdminAccess))
             {
                 var assignedIds = db.HrEmployeeAssignments.AsNoTracking()
                     .Where(a => a.HrUserId == security.CurrentUserId)

@@ -35,75 +35,68 @@ namespace HRM.GUI.Forms.Main.BangLuong
             if (_session == null) return;
 
             var isAdmin = UIHelper.IsAdmin(_session);
+            var canEdit = isAdmin;
             var now = DateTime.Now;
 
-            var lblTitle = new Label
-            {
-                Text = isAdmin ? "Bảng lương — quản trị" : "Bảng lương của tôi",
-                Font = new Font("Segoe UI", 15f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(25, 55, 95),
-                AutoSize = true,
-                Location = new Point(20, 12)
-            };
+            BackColor = HrmTheme.Canvas;
+            var title = isAdmin ? "Quản lý tiền lương" : "Bảng lương của tôi";
+            var lblTitle = UIHelper.CreateModuleTitleLabel(title, new Point(20, 13));
+            var numThang = new NumericUpDown { Minimum = 1, Maximum = 12, Value = now.Month,
+                AccessibleName = "Tháng lương", Width = 54, Margin = new Padding(0, 5, 10, 0) };
+            var numNam = new NumericUpDown { Minimum = 2000, Maximum = 2100, Value = now.Year, ThousandsSeparator = false,
+                AccessibleName = "Năm lương", Width = 70, Margin = new Padding(0, 5, 12, 0) };
+            Label PeriodLabel(string text) => new() { Text = text, AutoSize = true, ForeColor = HrmTheme.Muted, Margin = new Padding(0, 8, 5, 0) };
+            var btnTinh = HrmTheme.RegisterAction("Tính lương tháng", 128, primary: true, visible: canEdit);
+            var btnReload = HrmTheme.RegisterAction("Tải lại", 70);
+            var btnExportCsv = HrmTheme.RegisterAction("Xuất CSV kỳ", 101);
+            var toolbar = HrmTheme.CreateRegisterToolbar(this,
+                [PeriodLabel("Tháng"), numThang, PeriodLabel("Năm"), numNam],
+                [btnTinh, btnReload, btnExportCsv]);
 
-            var lblThang = new Label { Text = "Tháng:", Location = new Point(20, 52), AutoSize = true };
-            var numThang = new NumericUpDown
+            var metrics = HrmTheme.CreateMetrics(["Tổng thực nhận", "Nhân viên tính lương", "Tổng khấu trừ", "Kỳ lương"], out var values);
+            metrics.SetBounds(20, toolbar.Bottom + 12, Math.Max(0, Width - 40), 73);
+            metrics.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            var registerTop = metrics.Bottom + 15;
+            var register = new Panel { BackColor = HrmTheme.Surface,
+                Bounds = new Rectangle(20, registerTop, Math.Max(0, Width - 40), Math.Max(0, Height - registerTop - 18)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
+            var search = new TextBox { PlaceholderText = "Tìm theo tên hoặc mã nhân viên", AccessibleName = "Tìm trong bảng lương",
+                Location = new Point(12, 9), Width = 235, Visible = isAdmin };
+            var rowCount = new Label { Text = "Đang tải bảng lương…", ForeColor = HrmTheme.Muted,
+                Location = new Point(isAdmin ? 260 : 12, 12), AutoSize = true };
+            var tableHeader = new Panel { Dock = DockStyle.Top, Height = 42, BackColor = HrmTheme.Tint };
+            tableHeader.Controls.AddRange([search, rowCount]);
+            var breakdown = new Panel { Dock = DockStyle.Right, Width = 227, Padding = new Padding(12), BackColor = HrmTheme.Canvas };
+            var breakdownLayout = new TableLayoutPanel { Dock = DockStyle.Top, Height = 228, RowCount = 4, ColumnCount = 1,
+                BackColor = HrmTheme.Surface, Padding = new Padding(12) };
+            breakdownLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            breakdownLayout.Controls.Add(new Label { Text = "Cơ cấu kỳ lương", ForeColor = HrmTheme.Navy,
+                Font = new Font("Segoe UI", 11, FontStyle.Bold), Dock = DockStyle.Fill }, 0, 0);
+            string[] breakdownLabels = ["Thu nhập trước khấu trừ", "Khấu trừ", "Thực nhận"];
+            var amounts = new Label[breakdownLabels.Length];
+            for (var i = 0; i < breakdownLabels.Length; ++i)
             {
-                Minimum = 1, Maximum = 12, Value = now.Month,
-                Location = new Point(75, 48), Width = 55
-            };
-            var lblNam = new Label { Text = "Năm:", Location = new Point(150, 52), AutoSize = true };
-            var numNam = new NumericUpDown
-            {
-                Minimum = 2000, Maximum = 2100, Value = now.Year,
-                Location = new Point(195, 48), Width = 75
-            };
-
-            var btnTinh = new Button
-            {
-                Text = "🧮 Tính lương tháng",
-                Location = new Point(300, 45),
-                Size = new Size(160, 32),
-                BackColor = Color.FromArgb(41, 128, 185),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand,
-                Visible = isAdmin
-            };
-            btnTinh.FlatAppearance.BorderSize = 0;
-
-            var btnReload = new Button
-            {
-                Text = "🔄 Tải lại",
-                Location = new Point(isAdmin ? 470 : 300, 45),
-                Size = new Size(100, 32),
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand
-            };
-
-            var btnExportCsv = new Button
-            {
-                Text = "⬇️ Xuất CSV",
-                Location = new Point(isAdmin ? 580 : 410, 45),
-                Size = new Size(110, 32),
-                BackColor = Color.FromArgb(39, 174, 96),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand
-            };
-            btnExportCsv.FlatAppearance.BorderSize = 0;
+                breakdownLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / breakdownLabels.Length));
+                var entry = new Label { Text = $"{breakdownLabels[i]}\r\n—", Dock = DockStyle.Fill, BackColor = HrmTheme.Tint,
+                    ForeColor = HrmTheme.Navy, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(7, 0, 4, 0),
+                    Margin = new Padding(0, 0, 0, 7) };
+                amounts[i] = entry;
+                breakdownLayout.Controls.Add(entry, 0, i + 1);
+            }
+            breakdown.Controls.Add(breakdownLayout);
+            register.SizeChanged += (_, _) => breakdown.Visible = isAdmin && register.Width >= 930;
+            breakdown.Visible = isAdmin && register.Width >= 930;
 
             List<BangLuongDTO>? currentList = null;
 
             var dgv = UIHelper.CreateStyledDataGridView("dgvBangLuong");
-            if (isAdmin)
+            if (canEdit)
             {
                 dgv.ReadOnly = false;
                 dgv.SelectionMode = DataGridViewSelectionMode.CellSelect;
                 dgv.EditMode = DataGridViewEditMode.EditOnEnter;
             }
-            dgv.Location = new Point(20, 88);
-            dgv.Size = new Size(Width - 40, Height - 108);
+            dgv.Dock = DockStyle.Fill;
             dgv.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells;
 
             dgv.DataBindingComplete += (_, _) =>
@@ -128,7 +121,7 @@ namespace HRM.GUI.Forms.Main.BangLuong
                             break;
                         case "TongPhuCap": col.HeaderText = "Phụ cấp"; col.DefaultCellStyle.Format = "N0"; break;
                         case "SoNgayLamViec": col.HeaderText = "Ngày công"; break;
-                        case "SoGioLamThem": col.HeaderText = "Giờm làm thêm"; col.DefaultCellStyle.Format = "N2"; break;
+                        case "SoGioLamThem": col.HeaderText = "Giờ làm thêm"; col.DefaultCellStyle.Format = "N2"; break;
                         case "TienLamThem": col.HeaderText = "Tiền làm thêm"; col.DefaultCellStyle.Format = "N0"; break;
                         case "TongThuong": col.HeaderText = "Thưởng "; col.DefaultCellStyle.Format = "N0"; break;
                         case "TongPhat": col.HeaderText = "Phạt "; col.DefaultCellStyle.Format = "N0"; break;
@@ -153,16 +146,18 @@ namespace HRM.GUI.Forms.Main.BangLuong
                             break;
                     }
 
-                    if (isAdmin && col.DataPropertyName is "BHXH" or "BHYT" or "BHTN" or "ThueTNCN")
+                    if (canEdit && col.DataPropertyName is "BHXH" or "BHYT" or "BHTN" or "ThueTNCN")
                         col.ReadOnly = false;
                 }
             };
 
             var savingGrid = false;
+            var loadRevision = 0;
+            int loadedMonth = 0, loadedYear = 0;
 
             dgv.CellEndEdit += async (_, e) =>
             {
-                if (!isAdmin || savingGrid || e.RowIndex < 0) return;
+                if (!canEdit || savingGrid || e.RowIndex < 0) return;
                 var prop = dgv.Columns[e.ColumnIndex].DataPropertyName;
                 if (prop is not ("BHXH" or "BHYT" or "BHTN" or "ThueTNCN")) return;
                 if (dgv.Rows[e.RowIndex].DataBoundItem is not BangLuongDTO dto) return;
@@ -199,19 +194,60 @@ namespace HRM.GUI.Forms.Main.BangLuong
                 }
             };
 
+            void DisplayList()
+            {
+                if (currentList is null || IsDisposed || Disposing) return;
+                var keyword = search.Text.Trim();
+                var filtered = string.IsNullOrWhiteSpace(keyword) ? currentList
+                    : currentList.Where(row => row.TenNhanVien?.Contains(keyword, StringComparison.CurrentCultureIgnoreCase) == true ||
+                                                row.MaNhanVien.ToString().Contains(keyword, StringComparison.Ordinal)).ToList();
+                dgv.DataSource = filtered;
+                rowCount.Text = $"Hiển thị {filtered.Count:N0} / {currentList.Count:N0} dòng";
+            }
+            search.TextChanged += (_, _) => DisplayList();
+
             async Task ReloadAsync()
             {
+                var revision = ++loadRevision;
+                var thang = (int)numThang.Value;
+                var nam = (int)numNam.Value;
+                btnExportCsv.Enabled = false;
+                if (currentList is null || thang != loadedMonth || nam != loadedYear)
+                {
+                    currentList = null;
+                    dgv.DataSource = null;
+                    values[0].Text = values[1].Text = values[2].Text = "—";
+                    values[3].Text = $"{thang:00}/{nam}";
+                    for (var i = 0; i < amounts.Length; ++i)
+                        amounts[i].Text = $"{breakdownLabels[i]}\r\n—";
+                    rowCount.Text = "Đang tải bảng lương…";
+                }
                 try
                 {
-                    var thang = (int)numThang.Value;
-                    var nam = (int)numNam.Value;
                     var list = await _bangLuongService.GetBangLuongAsync(thang, nam, isAdmin, _session.MaNhanVien);
+                    if (IsDisposed || Disposing || revision != loadRevision) return;
+                    loadedMonth = thang;
+                    loadedYear = nam;
                     currentList = list;
-                    dgv.DataSource = null;
-                    dgv.DataSource = list;
+                    string Money(IEnumerable<decimal?> amounts)
+                    {
+                        var known = amounts.Where(amount => amount.HasValue).ToArray();
+                        return known.Length == 0 ? "—" : $"{known.Sum():N0} ₫";
+                    }
+                    values[0].Text = Money(list.Select(row => row.LuongThucNhan));
+                    values[1].Text = list.Select(row => row.MaNhanVien).Distinct().Count().ToString("N0");
+                    values[2].Text = Money(list.Select(row => row.TongKhauTru));
+                    values[3].Text = $"{thang:00}/{nam}";
+                    amounts[0].Text = $"{breakdownLabels[0]}\r\n{Money(list.Select(row => row.TongThuNhap))}";
+                    amounts[1].Text = $"{breakdownLabels[1]}\r\n{values[2].Text}";
+                    amounts[2].Text = $"{breakdownLabels[2]}\r\n{values[0].Text}";
+                    DisplayList();
+                    btnExportCsv.Enabled = list.Count > 0;
                 }
                 catch (Exception ex)
                 {
+                    if (IsDisposed || Disposing || revision != loadRevision) return;
+                    rowCount.Text = "Không tải được bảng lương";
                     MessageBox.Show($"Lỗi tải bảng lương: {ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
@@ -229,7 +265,7 @@ namespace HRM.GUI.Forms.Main.BangLuong
 
             btnTinh.Click += async (_, _) =>
             {
-                if (!isAdmin) return;
+                if (!canEdit) return;
                 var thang = (int)numThang.Value;
                 var nam = (int)numNam.Value;
                 if (MessageBox.Show(
@@ -251,14 +287,12 @@ namespace HRM.GUI.Forms.Main.BangLuong
             };
 
             Controls.Add(lblTitle);
-            Controls.Add(lblThang);
-            Controls.Add(numThang);
-            Controls.Add(lblNam);
-            Controls.Add(numNam);
-            Controls.Add(btnTinh);
-            Controls.Add(btnReload);
-            Controls.Add(btnExportCsv);
-            Controls.Add(dgv);
+            Controls.Add(toolbar);
+            Controls.Add(metrics);
+            register.Controls.Add(dgv);
+            register.Controls.Add(breakdown);
+            register.Controls.Add(tableHeader);
+            Controls.Add(register);
 
             await ReloadAsync();
         }

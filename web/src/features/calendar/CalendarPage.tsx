@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Checkbox, Form, Input, Space, Table, Typography } from "antd";
+import { Alert, Button, Checkbox, Form, Grid, Input, Pagination, Space, Table, Tag, Typography } from "antd";
 import { useAuth } from "../../context/AuthContext";
 import { calendarApi, type Schema } from "../shared/api";
 import { Feedback } from "../shared/Feedback";
@@ -15,13 +15,39 @@ const definition = (v: CalendarForm): Definition => ({ fixtureId: v.fixtureId, t
   breaks: (v.breaks || []).map(b => ({ start: b.start.length === 5 ? b.start + ":00" : b.start, end: b.end.length === 5 ? b.end + ":00" : b.end })),
   holidays: v.holidays.split(/[\s,]+/).filter(Boolean) });
 
+const calendarPageSize = 10;
+const dayFormatter = new Intl.DateTimeFormat("vi-VN", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" });
+const shiftTime = (value: string) => value.length === 8 && value.endsWith(":00") ? value.slice(0, -3) : value;
+
 function CalendarTable({ data }: { data: Schema<"CalendarMonthResponse"> }) {
-  return <><p><strong>{data.standardDays}</strong> ngày làm việc · <strong>{data.standardMinutes}</strong> phút tiêu chuẩn</p>
-    <div className="business-table" role="region" aria-label="Ngày và giờ làm việc" tabIndex={0}><Table rowKey="date" dataSource={data.days} size="small" scroll={{ x: 620 }} pagination={{ pageSize: 10, showSizeChanger: false }} columns={[
+  const compact = Grid.useBreakpoint().md === false;
+  const [page, setPage] = useState(1);
+  const summary = useRef<HTMLParagraphElement>(null);
+  return <><p ref={summary}><strong>{data.standardDays}</strong> ngày làm việc · <strong>{data.standardMinutes}</strong> phút tiêu chuẩn</p>
+    {compact ? <section className="records-compact" aria-label="Ngày và giờ làm việc">
+      <ul className="records-cards" role="list">
+        {data.days.slice((page - 1) * calendarPageSize, page * calendarPageSize).map(day => {
+          const working = Number(day.standardMinutes) > 0;
+          return <li className="records-card compact-read-card" key={day.date}>
+            <header>
+              <h3><time dateTime={day.date}>{dayFormatter.format(new Date(day.date + "T00:00:00Z"))}</time></h3>
+              <Tag color={working ? "blue" : undefined}>{working ? "Ngày làm việc" : "Ngày nghỉ"}</Tag>
+            </header>
+            <dl>
+              <div><dt>Phút tiêu chuẩn</dt><dd>{day.standardMinutes}</dd></div>
+              <div><dt>Ca theo lịch</dt><dd>{shiftTime(day.definition.shiftStart)} – {shiftTime(day.definition.shiftEnd)}</dd></div>
+              <div className="compact-read-wide"><dt>Phiên bản</dt><dd title={day.versionId}>{day.definition.fixtureId}</dd></div>
+            </dl>
+          </li>;
+        })}
+      </ul>
+      {data.days.length > calendarPageSize && <Pagination simple current={page} total={data.days.length}
+        pageSize={calendarPageSize} onChange={next => { setPage(next); summary.current?.scrollIntoView({ block: "start" }); }} />}
+    </section> : <div className="business-table" role="region" aria-label="Ngày và giờ làm việc" tabIndex={0}><Table rowKey="date" dataSource={data.days} size="small" scroll={{ x: 620 }} pagination={{ current: page, pageSize: calendarPageSize, showSizeChanger: false, onChange: setPage }} columns={[
       { title: "Ngày", dataIndex: "date" }, { title: "Phút tiêu chuẩn", dataIndex: "standardMinutes" },
       { title: "Ca làm", render: (_, d) => `${d.definition.shiftStart} – ${d.definition.shiftEnd}` },
       { title: "Phiên bản", render: (_, d) => <span title={d.versionId}>{d.definition.fixtureId}</span> },
-    ]} /></div></>;
+    ]} /></div>}</>;
 }
 
 export function CalendarPage() {
@@ -49,7 +75,7 @@ export function CalendarPage() {
     <Feedback error={now.error} retry={() => void now.refetch()} />
     <div className="business-filters"><label>Tháng áp dụng <Input aria-label="Tháng áp dụng" type="month" min="1900-01" max="9998-12" value={chosenMonth} onChange={e => setMonth(e.target.value)} /></label></div>
     <Feedback error={current.error} retry={() => void current.refetch()} />
-    {current.isFetching && <p role="status">Đang tải lịch…</p>}{current.data && !current.isError && <CalendarTable data={current.data} />}
+    {current.isFetching && <p role="status">Đang tải lịch…</p>}{current.data && !current.isError && <CalendarTable key={chosenMonth} data={current.data} />}
     {hasPermission("calendar.manage") && <section className="calendar-editor"><Title level={3}>Tạo phiên bản lịch</Title>
       <Alert type="info" showIcon message="Lịch đã lưu được giữ nguyên" description="Tạo phiên bản có ngày bắt đầu mới. Máy chủ sẽ từ chối thay đổi ảnh hưởng kỳ lương đã công bố hoặc khóa." />
       {notice && <Alert type="success" message={notice} showIcon />}

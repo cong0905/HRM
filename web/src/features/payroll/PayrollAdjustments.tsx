@@ -163,7 +163,7 @@ export function PayrollAdjustments({ onNotice }: { onNotice: (msg: string) => vo
         key
       );
     },
-    ["payroll-salary-history", "payroll-period-state", "payroll-snapshot"],
+    ["payroll-salary-history", "payroll-period-state", "payroll-snapshot", "employees"],
     (res) => {
       onNotice(`Đã thiết lập mức lương mới hiệu lực từ ${res.effectiveFrom}.`);
       setAppendSalaryOpen(false);
@@ -518,7 +518,7 @@ export function PayrollAdjustments({ onNotice }: { onNotice: (msg: string) => vo
               { required: true, message: "Nhập mức lương cơ bản" },
               {
                 pattern: /^(?:\d+)(?:\.\d{1,2})?$/,
-                message: "Mức lương phải là số dương, tối đa 2 chữ số thập phân",
+                message: "Mức lương phải là số không âm, tối đa 2 chữ số thập phân",
               },
             ]}
           >

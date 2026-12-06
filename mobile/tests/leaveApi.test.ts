@@ -141,11 +141,13 @@ describe("Leave API - Quỹ phép, tạo đơn và hủy đơn Pending", () => {
   test("Hủy đơn nghỉ phép Pending thành công với mã 204 No Content", async () => {
     let capturedUrl = "";
     let capturedKey: string | null = null;
+    let capturedBody: unknown;
 
     globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       capturedUrl = input.toString();
       const headers = new Headers(init?.headers);
       capturedKey = headers.get("Idempotency-Key");
+      capturedBody = JSON.parse(String(init?.body));
 
       return new Response(null, { status: 204 });
     });
@@ -154,5 +156,9 @@ describe("Leave API - Quỹ phép, tạo đơn và hủy đơn Pending", () => {
 
     expect(capturedUrl).toContain("/api/v1/leave-requests/req-guid-999/cancel");
     expect(capturedKey).toBe("cancel-key-001");
+    expect(capturedBody).toEqual({ reason: "Nhân viên hủy đơn", rowVersion: "AAAA" });
+
+    await cancelLeaveRequest("req-guid-998", "  ", "AAAB", "cancel-key-002");
+    expect(capturedBody).toEqual({ rowVersion: "AAAB" });
   });
 });

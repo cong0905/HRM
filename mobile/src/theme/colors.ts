@@ -9,8 +9,9 @@
  */
 export const colors = {
   // Bề mặt & nền
+  navigation: "#1C2B4C",
   surface: "#FFFFFF",
-  background: "#F7F8FA",
+  background: "#EDF1F6",
   
   // Văn bản
   textPrimary: "#20252B",

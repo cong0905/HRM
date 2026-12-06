@@ -20,6 +20,6 @@ public sealed class DepartmentsController(IDepartmentQueries queries) : Controll
     public async Task<ActionResult<PagedResult<DepartmentResponse>>> List(
         CancellationToken cancellationToken, [FromQuery, Range(1, int.MaxValue)] int page = 1,
         [FromQuery, Range(1, 100)] int pageSize = 20,
-        [FromQuery, RegularExpression("^(name|-name|createdAt|-createdAt)$")] string sort = "name") =>
-        Ok(await queries.ListAsync(PageRequest.Create(page, pageSize, sort), cancellationToken));
+        [FromQuery, RegularExpression("^(name|-name|createdAt|-createdAt)$")] string sort = "name", [FromQuery, StringLength(100)] string? keyword = null) =>
+        Ok(await queries.ListAsync(PageRequest.Create(page, pageSize, sort), cancellationToken, keyword));
 }
