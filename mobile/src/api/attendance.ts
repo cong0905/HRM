@@ -4,12 +4,32 @@ import { DataCacheManager } from "../storage/cache";
 import { ApiClientError } from "./errors";
 import type {
   AttendanceDayResponse,
+  AttendanceShiftResponse,
   AttendanceCommandRequest,
   PagedResultOfAttendanceDayResponse,
 } from "./types";
 
 const CACHE_KEY_TODAY = "attendance_me_today";
 const CACHE_KEY_HISTORY = "attendance_me_history";
+export type AttendanceDateRange = { from?: string; to?: string };
+export type AttendanceNetworkStatus = {
+  enforcementEnabled: boolean;
+  canClock: boolean;
+  blockReason: string | null;
+};
+
+export function getAttendanceNetworkStatus(signal?: AbortSignal) {
+  return mobileFetch<AttendanceNetworkStatus>("/api/v1/attendance/me/network", { signal });
+}
+
+export function getAttendanceShift() {
+  return mobileFetch<AttendanceShiftResponse>("/api/v1/attendance/me/shift");
+}
+
+export async function getAttendanceBusinessDate(): Promise<string> {
+  const clock = await mobileFetch<{ businessDate: string }>("/api/v1/work-calendars/now");
+  return clock.businessDate;
+}
 
 /**
  * Lấy thông tin công hôm nay của chính người dùng hiện hành.
@@ -44,16 +64,19 @@ export async function getOwnTodayAttendance(bypassCache = false): Promise<Attend
 export async function getOwnAttendanceHistory(
   page = 1,
   pageSize = 20,
-  bypassCache = false
+  bypassCache = false,
+  range: AttendanceDateRange = {}
 ): Promise<PagedResultOfAttendanceDayResponse> {
-  const cacheKey = `${CACHE_KEY_HISTORY}_p${page}_s${pageSize}`;
+  const dates = (range.from ? "&from=" + encodeURIComponent(range.from) : "") +
+    (range.to ? "&to=" + encodeURIComponent(range.to) : "");
+  const cacheKey = `${CACHE_KEY_HISTORY}_p${page}_s${pageSize}${dates}`;
   if (!bypassCache) {
     const cached = DataCacheManager.get<PagedResultOfAttendanceDayResponse>(cacheKey);
     if (cached) return cached;
   }
 
   const result = await mobileFetch<PagedResultOfAttendanceDayResponse>(
-    `/api/v1/attendance/me/history?page=${page}&pageSize=${pageSize}`,
+    `/api/v1/attendance/me/history?page=${page}&pageSize=${pageSize}${dates}`,
     {
       method: "GET",
     }

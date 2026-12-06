@@ -31,7 +31,7 @@ public sealed record CurrentAccount(Guid Id, string? Username);
 [ProducesResponseType<ProblemDetails>(401)]
 [ProducesResponseType<ProblemDetails>(429)]
 public sealed class AuthController(AccountService accounts, IAccountMessageSender sender, TimeProvider clock,
-    IOptionsMonitor<BearerTokenOptions> options) : ControllerBase
+    IOptionsMonitor<BearerTokenOptions> options, IConfiguration configuration) : ControllerBase
 {
     private ObjectResult Failure(int status = 401, string code = "auth.invalid") =>
         new(ApiProblems.Create(HttpContext, status, code)) { StatusCode = status, ContentTypes = { "application/problem+json" } };
@@ -93,9 +93,13 @@ public sealed class AuthController(AccountService accounts, IAccountMessageSende
     public async Task<ActionResult<DeliveryResponse>> Forgot(ForgotRequest request, CancellationToken token)
     {
         await accounts.ForgotPasswordAsync(request.Email, token);
-        return Accepted(new DeliveryResponse(sender.Mode, sender.Mode == "not-configured"
-            ? "Chưa cấu hình email; không có email nào được gửi."
-            : "Yêu cầu đã tiếp nhận. Kênh gửi thử không gửi email thật; chi tiết tài khoản không được công bố."));
+        var mode = sender.Mode == "test-only" ? sender.Mode : configuration["Email:DeliveryMode"]?.Trim().ToLowerInvariant();
+        return Accepted(mode switch
+        {
+            "smtp" => new DeliveryResponse(mode, "Nếu tài khoản đủ điều kiện, email hướng dẫn sẽ được gửi."),
+            "dev-sink" or "test-sink" or "test-only" => new DeliveryResponse(mode, "Yêu cầu đã tiếp nhận qua kênh kiểm thử email."),
+            _ => new DeliveryResponse("not-configured", "Chưa cấu hình email. Vui lòng liên hệ quản trị viên.")
+        });
     }
 
     [HttpPost("reset-password"), AllowAnonymous]

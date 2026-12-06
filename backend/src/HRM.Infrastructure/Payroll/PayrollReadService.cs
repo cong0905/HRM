@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
-using System.Text.Json;
 using HRM.Next.Application.Audit;
 using HRM.Next.Application.Authorization;
 using HRM.Next.Application.Common;
@@ -46,7 +45,7 @@ public sealed class PayrollReadService(HrmDbContext db, ISecurityContext securit
         await PayrollDataLocks.SourceAsync(db, false, token);
         var query = db.Payslips.AsNoTracking().Where(x => x.Id == id);
         if (ownOnly)
-            query = query.Where(x => x.Status == "Published" && db.EmployeeProfiles.Any(e =>
+            query = EmployeeVisibleSlips(db, query).Where(x => db.EmployeeProfiles.Any(e =>
                 e.Id == x.EmployeeId && e.UserId == security.CurrentUserId));
         var slip = await query.SingleOrDefaultAsync(token)
             ?? throw new PayrollNotFoundException("payroll.payslip_not_found");
@@ -58,17 +57,28 @@ public sealed class PayrollReadService(HrmDbContext db, ISecurityContext securit
             x.Id == slip.SnapshotId && x.BatchId == run.Id && x.EmployeeId == slip.EmployeeId, token);
         if (snapshot is null || snapshot.Net != slip.Amount)
             throw new ResourceConflictException("payroll.run_items_mismatch", "Payslip and snapshot differ.");
-        var input = JsonSerializer.Deserialize<PayrollCalculationInput>(snapshot.InputJson)!;
-        var output = JsonSerializer.Deserialize<PayrollCalculationOutput>(snapshot.OutputJson)!;
+        var view = PayrollSnapshotReader.Read(snapshot, period.PeriodCode);
+        var input = view.Input;
+        var output = view.Output;
         if (output.Net != snapshot.Net || output.Lines.Sum(x => x.Amount) != output.Net)
             throw new ResourceConflictException("payroll.run_items_mismatch", "Snapshot totals differ.");
         var result = new PayslipDetailResponse(slip.Id, period.Id, period.PeriodCode, period.Status,
             slip.EmployeeId, slip.Status, slip.PublishedAtUtc, snapshot.Id, run.Id, run.Version,
             "VND", input.Policy, output, input.Days, input.Calendar,
-            "Chính sách demo; thuế và bảo hiểm là khoản nhập thủ công, không tự tính theo luật.");
+            snapshot.SourceJson == PayrollCalculationSnapshot.LegacySource
+                ? "Phiếu lương lưu từ Windows. Chi tiết chấm công theo ngày không có trong dữ liệu lưu."
+                : "Chính sách demo; thuế và bảo hiểm là khoản nhập thủ công, không tự tính theo luật.");
         await tx.CommitAsync(token);
         return result;
     }
+
+    public static IQueryable<PayslipRecord> EmployeeVisibleSlips(HrmDbContext db, IQueryable<PayslipRecord> slips) =>
+        slips.Where(slip => slip.Status == "Published" ||
+            (slip.Status == "Locked" && db.PayrollPeriods.Any(period =>
+                period.Id == slip.PeriodId && period.Status == "Locked" && period.PublishedBatchId == period.ActiveBatchId &&
+                db.PayrollCalculationSnapshots.Any(snapshot => snapshot.Id == slip.SnapshotId &&
+                    snapshot.BatchId == period.PublishedBatchId && snapshot.EmployeeId == slip.EmployeeId &&
+                    snapshot.Net == slip.Amount && snapshot.SourceJson == PayrollCalculationSnapshot.LegacySource))));
 
     private async Task<PayrollReconciliationResponse> ReconcileCoreAsync(PayrollPeriodRecord period,
         PayrollCalculationBatch run, CancellationToken token)
@@ -80,7 +90,7 @@ public sealed class PayrollReadService(HrmDbContext db, ISecurityContext securit
         var wrong = await slips.AnyAsync(s => !snapshots.Any(x => x.Id == s.SnapshotId &&
             x.EmployeeId == s.EmployeeId && x.Net == s.Amount), token);
         if (count == 0 || count != snapshotCount || wrong ||
-            (period.Status is "Published" or "Locked" && await slips.AnyAsync(x => x.Status != "Published", token)))
+            (period.Status is "Published" or "Locked" && await EmployeeVisibleSlips(db, slips).LongCountAsync(token) != count))
             throw new ResourceConflictException("payroll.run_items_mismatch", "Cannot reconcile this run.");
         var total = await slips.SumAsync(x => x.Amount, token);
         var snapshotTotal = await snapshots.SumAsync(x => x.Net, token);
@@ -119,13 +129,13 @@ public sealed class PayrollReadService(HrmDbContext db, ISecurityContext securit
                           where slip.PeriodId == periodId && snapshot.BatchId == run.Id
                           orderby slip.EmployeeId
                           select new { slip.Id, employee.EmployeeCode, employee.FullName, slip.Status,
-                              SnapshotId = snapshot.Id, snapshot.OutputJson, slip.Amount }).Take(maxRows).ToListAsync(token);
+                              Snapshot = snapshot, slip.Amount }).Take(maxRows).ToListAsync(token);
         if (rows.Count != summary.PayslipCount)
             throw new ResourceConflictException("payroll.run_items_mismatch", "Missing export identities.");
         var csv = new StringBuilder("PayslipId,EmployeeCode,FullName,PeriodCode,RunVersion,StandardPay,OvertimePay,Allowance,Bonus,OtherDeduction,DemoInsurance,DemoTax,RoundingAdjustment,Gross,Net,Status,SnapshotId\r\n");
         foreach (var row in rows)
         {
-            var output = JsonSerializer.Deserialize<PayrollCalculationOutput>(row.OutputJson)!;
+            var output = PayrollSnapshotReader.ReadOutput(row.Snapshot, period.PeriodCode);
             if (output.Net != row.Amount || output.Lines.Sum(x => x.Amount) != output.Net)
                 throw new ResourceConflictException("payroll.run_items_mismatch", "Snapshot output does not reconcile.");
             decimal Line(string code) => output.Lines.Where(x => x.Code == code).Sum(x => x.Amount);
@@ -134,7 +144,7 @@ public sealed class PayrollReadService(HrmDbContext db, ISecurityContext securit
                 Money(output.StandardPay), Money(output.OvertimePay), Money(Line("Allowance")), Money(Line("Bonus")),
                 Money(Line("OtherDeduction")), Money(Line("DemoInsurance")), Money(Line("DemoTax")),
                 Money(output.RoundingAdjustment), Money(output.Gross), Money(output.Net),
-                CsvText(row.Status), CsvText(row.SnapshotId.ToString())).Append("\r\n");
+                CsvText(row.Status), CsvText(row.Snapshot.Id.ToString())).Append("\r\n");
         }
         var encoding = new UTF8Encoding(true);
         var bytes = encoding.GetPreamble().Concat(encoding.GetBytes(csv.ToString())).ToArray();

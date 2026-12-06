@@ -8,6 +8,7 @@ import {
   Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
 import { Header } from "../../components/Header";
 import { Input } from "../../components/Input";
 import { Button } from "../../components/Button";
@@ -18,6 +19,8 @@ import { colors } from "../../theme/colors";
 import { spacing } from "../../theme/spacing";
 import { typography } from "../../theme/typography";
 import type { DeliveryResponse } from "../../api/types";
+
+const FIELD_MIST_BG = "#F7F8FA";
 
 export interface ForgotPasswordScreenProps {
   onBack: () => void;
@@ -56,73 +59,79 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
+      <StatusBar style="dark" backgroundColor={colors.surface} />
       <Header title="Quên mật khẩu" onBack={onBack} />
       <KeyboardAvoidingView
         style={styles.keyboardView}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-          <Text style={styles.description} allowFontScaling={true}>
-            Nhập địa chỉ email liên kết với tài khoản nhân viên của bạn. Hệ thống sẽ phát hành mã xác thực để đặt lại mật khẩu.
-          </Text>
-
-          {errorMsg && <ErrorCard message={errorMsg} />}
-
-          {result ? (
-            <View style={styles.successBox} accessibilityRole="alert">
-              <Text style={styles.successTitle} allowFontScaling={true}>
-                Yêu cầu đã được tiếp nhận
-              </Text>
-              <Text style={styles.successMessage} allowFontScaling={true}>
-                {result.message}
-              </Text>
-              <View style={styles.deliveryBadge}>
-                <Text style={styles.deliveryText} allowFontScaling={true}>
-                  Chế độ chuyển phát máy chủ: {result.deliveryMode}
-                </Text>
-              </View>
-              <Text style={styles.noteText} allowFontScaling={true}>
-                Lưu ý: Môi trường Staging/Dev sử dụng kênh thử nghiệm (Mailpit/Outbox), không gửi email thực tế ra Internet. Vui lòng lấy mã xác thực và UserId từ hộp thư thử nghiệm để tiếp tục.
+          <SafeAreaView style={styles.cardWrapper} edges={["bottom"]}>
+            <View style={styles.formCard}>
+              <Text style={styles.description} allowFontScaling={true}>
+                Nhập địa chỉ email liên kết với tài khoản nhân viên của bạn. Hệ thống sẽ phát hành mã xác thực để đặt lại mật khẩu.
               </Text>
 
-              <Button
-                title="Chuyển đến màn hình Đặt lại mật khẩu"
-                onPress={onNavigateReset}
-                style={styles.nextButton}
-              />
+              {errorMsg && <ErrorCard message={errorMsg} />}
+
+              {result ? (
+                <View style={styles.successBox} accessibilityRole="alert">
+                  <Text style={styles.successTitle} allowFontScaling={true}>
+                    Yêu cầu đã được tiếp nhận
+                  </Text>
+                  <Text style={styles.successMessage} allowFontScaling={true}>
+                    {result.message}
+                  </Text>
+                  <View style={styles.deliveryBadge}>
+                    <Text style={styles.deliveryText} allowFontScaling={true}>
+                      Chế độ chuyển phát máy chủ: {result.deliveryMode}
+                    </Text>
+                  </View>
+                  <Text style={styles.noteText} allowFontScaling={true}>
+                    Lưu ý: Môi trường Staging/Dev sử dụng kênh thử nghiệm (Mailpit/Outbox), không gửi email thực tế ra Internet. Vui lòng lấy mã xác thực và UserId từ hộp thư thử nghiệm để tiếp tục.
+                  </Text>
+
+                  <Button
+                    title="Chuyển đến màn hình Đặt lại mật khẩu"
+                    onPress={onNavigateReset}
+                    style={styles.nextButton}
+                  />
+                </View>
+              ) : (
+                <View style={styles.form}>
+                  <Input
+                    label="Email công ty"
+                    placeholder="ten.nhanvien@congty.com"
+                    value={email}
+                    onChangeText={(t) => {
+                      setEmail(t);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    inputBackgroundColor={FIELD_MIST_BG}
+                    keyboardType="email-address"
+                    autoComplete="email"
+                    editable={!loading}
+                  />
+
+                  <Button
+                    title="Gửi mã xác thực"
+                    onPress={handleSubmit}
+                    loading={loading}
+                    disabled={loading}
+                    style={styles.submitButton}
+                  />
+
+                  <Button
+                    title="Tôi đã có sẵn mã xác thực và UserId"
+                    variant="ghost"
+                    onPress={onNavigateReset}
+                    style={styles.haveCodeButton}
+                  />
+                </View>
+              )}
             </View>
-          ) : (
-            <View style={styles.form}>
-              <Input
-                label="Email công ty"
-                placeholder="ten.nhanvien@congty.com"
-                value={email}
-                onChangeText={(t) => {
-                  setEmail(t);
-                  if (errorMsg) setErrorMsg(null);
-                }}
-                keyboardType="email-address"
-                autoComplete="email"
-                editable={!loading}
-              />
-
-              <Button
-                title="Gửi mã xác thực"
-                onPress={handleSubmit}
-                loading={loading}
-                disabled={loading}
-                style={styles.submitButton}
-              />
-
-              <Button
-                title="Tôi đã có sẵn mã xác thực và UserId"
-                variant="ghost"
-                onPress={onNavigateReset}
-                style={styles.haveCodeButton}
-              />
-            </View>
-          )}
+          </SafeAreaView>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -136,20 +145,40 @@ const styles = StyleSheet.create({
   },
   keyboardView: {
     flex: 1,
+    backgroundColor: colors.background,
   },
   scrollContent: {
-    padding: spacing.lg,
+    flexGrow: 1,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.xl,
+    backgroundColor: colors.background,
+  },
+  cardWrapper: {
+    width: "100%",
+    maxWidth: 420,
+    alignSelf: "center",
+  },
+  formCard: {
+    width: "100%",
+    padding: 18,
+    backgroundColor: colors.surface,
+    borderRadius: spacing.radiusSm,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
   description: {
-    ...typography.body,
+    ...typography.caption,
+    fontSize: 14,
+    lineHeight: 20,
     color: colors.textSecondary,
     marginBottom: spacing.lg,
   },
   form: {
-    marginTop: spacing.sm,
+    marginTop: spacing.xs,
   },
   submitButton: {
-    marginTop: spacing.md,
+    marginTop: spacing.xs,
+    borderRadius: 8,
   },
   haveCodeButton: {
     marginTop: spacing.md,
@@ -194,5 +223,6 @@ const styles = StyleSheet.create({
   },
   nextButton: {
     marginTop: spacing.sm,
+    borderRadius: 8,
   },
 });

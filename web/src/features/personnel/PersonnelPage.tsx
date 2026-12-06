@@ -7,6 +7,7 @@ import { personnelApi, organizationApi, employeeChanges, type Employee, type Sch
 import { ConflictNotice } from "../shared/Feedback";
 import { ApiClientError } from "../../api/types";
 import { PersonnelFeedback } from "./PersonnelFeedback";
+import { displayDecimal } from "../shared/display";
 
 const { Title, Text } = Typography;
 
@@ -18,7 +19,7 @@ function clearPersonnelCache(client: ReturnType<typeof useQueryClient>) {
   client.setQueriesData(filters, null);
 }
 
-export const statusName = (status?: string) => status === "DaNghiViec" ? "Đã nghỉ việc" : "Đang làm việc";
+export const statusName = (status?: string) => status === "DaNghiViec" ? "Đã nghỉ việc" : status === "DinhChi" ? "Đình chỉ" : "Đang làm việc";
 
 export const getTodayVn = () =>
   new Intl.DateTimeFormat("en-CA", {
@@ -155,15 +156,21 @@ type EditorValues = Partial<Employee> & { reason: string; username?: string };
 
 export function EmployeeEditor({
   initial,
+  initialDraft,
+  candidate,
   onDone,
   onCancel,
   onAccessDenied,
 }: {
   initial?: Employee;
+  initialDraft?: Pick<EditorValues, "fullName" | "email" | "phone">;
+  candidate?: { id: string; rowVersion: string };
   onDone: (message: string) => void;
   onCancel?: () => void;
   onAccessDenied?: AccessDeniedHandler;
 }) {
+  const { hasPermission } = useAuth();
+  const canEditIdentity = hasPermission("desktop.admin_access");
   const [form] = Form.useForm<EditorValues>();
   const [baseline, setBaseline] = useState(initial);
   const [latest, setLatest] = useState<Employee>();
@@ -177,7 +184,14 @@ export function EmployeeEditor({
         if (!baseline.rowVersion) {
           throw new Error("Thiếu phiên bản hồ sơ. Đóng và mở lại hồ sơ trước khi sửa.");
         }
-        await personnelApi.update(baseline.id, employeeChanges(baseline, values, values.reason));
+        const changes = employeeChanges(baseline, values, values.reason);
+        if (canEditIdentity) {
+          if (values.citizenId && values.citizenId.trim() !== baseline.citizenId) changes.citizenId = values.citizenId.trim();
+          if (values.email && values.email.trim() !== baseline.email) changes.email = values.email.trim();
+          if ((values.status === "DangLamViec" || values.status === "DinhChi") && values.status !== baseline.status)
+            changes.employmentStatus = values.status;
+        }
+        await personnelApi.update(baseline.id, changes);
         return "Đã lưu hồ sơ nhân viên.";
       }
       const created = await personnelApi.create({
@@ -194,10 +208,13 @@ export function EmployeeEditor({
         positionId: values.positionId || null,
         reason: values.reason.trim(),
         username: values.username ? values.username.trim() : null,
+        ...(candidate ? { candidateId: candidate.id, candidateRowVersion: candidate.rowVersion } : {}),
       });
       const delivery =
         created.deliveryStatus === "TestDelivered"
           ? "Kênh kiểm thử đã nhận thư; không gửi email thật."
+          : created.deliveryStatus === "QueuedForDelivery"
+          ? "Thư kích hoạt đã vào hàng đợi gửi."
           : created.deliveryStatus === "DeliveryFailedPendingRetry"
           ? "Gửi thư kích hoạt chưa thành công, đang chờ thử lại."
           : "Chưa gửi email kích hoạt; cần cấu hình kênh gửi thư.";
@@ -257,7 +274,7 @@ export function EmployeeEditor({
       name="employee-editor"
       form={form}
       layout="vertical"
-      initialValues={initial || {}}
+      initialValues={initial ?? initialDraft ?? {}}
       onFinish={handleFinish}
       disabled={save.isPending || isOffboarded}
       onFinishFailed={({ errorFields }) => form.scrollToField(errorFields[0]?.name, { focus: true })}
@@ -267,7 +284,7 @@ export function EmployeeEditor({
           type="info"
           showIcon
           message={`${initial.employeeCode} · ${statusName(initial.status)}`}
-          description="CCCD, email và quyền tài khoản được quản lý riêng; không thể sửa trực tiếp tại đây."
+          description={canEditIdentity ? "Email trong hồ sơ dùng để liên hệ. Quản lý email đăng nhập tại màn Tài khoản." : "CCCD, email và quyền tài khoản được quản lý riêng."}
         />
       )}
 
@@ -335,7 +352,7 @@ export function EmployeeEditor({
         <Input maxLength={100} placeholder="Nguyễn Văn A" />
       </Form.Item>
 
-      {!initial && (
+      {(!initial || canEditIdentity) && (
         <>
           <Form.Item
             name="citizenId"
@@ -345,7 +362,7 @@ export function EmployeeEditor({
               { max: 20, message: "Số CCCD không quá 20 ký tự." },
             ]}
           >
-            <Input maxLength={20} placeholder="001234567890" />
+            <Input maxLength={canEditIdentity ? 12 : 20} placeholder="001234567890" />
           </Form.Item>
 
           <Form.Item
@@ -357,18 +374,22 @@ export function EmployeeEditor({
               { max: 256, message: "Email không quá 256 ký tự." },
             ]}
           >
-            <Input type="email" maxLength={256} placeholder="employee@congty.vn" />
+            <Input type="email" maxLength={canEditIdentity ? 100 : 256} placeholder="employee@congty.vn" />
           </Form.Item>
 
-          <Form.Item
+          {!initial && <Form.Item
             name="username"
             label="Tên đăng nhập (tùy chọn)"
             rules={[{ max: 100, message: "Tên đăng nhập không quá 100 ký tự." }]}
           >
             <Input maxLength={100} placeholder="Mặc định dùng email nếu để trống" />
-          </Form.Item>
+          </Form.Item>}
         </>
       )}
+
+      {initial && canEditIdentity && !isOffboarded && <Form.Item name="status" label="Trạng thái">
+        <Select options={[{ value: "DangLamViec", label: "Đang làm việc" }, { value: "DinhChi", label: "Đình chỉ" }]} />
+      </Form.Item>}
 
       <Form.Item
         name="phone"
@@ -602,11 +623,13 @@ export function MyProfilePage() {
     queryFn: ({ signal }) => personnelApi.me(signal),
     retry: false,
   });
+  const noProfile = query.error instanceof ApiClientError && query.error.status === 404;
 
   return (
     <section className="business-page">
       <Title level={2}>Hồ sơ của tôi</Title>
-      <PersonnelFeedback error={query.error} retry={() => void query.refetch()} />
+      {noProfile ? <Empty description="Tài khoản này chưa được liên kết với hồ sơ nhân viên." />
+        : <PersonnelFeedback error={query.error} retry={() => void query.refetch()} />}
       {query.isPending ? (
         <div style={{ textAlign: "center", padding: "40px 0" }}>
           <Spin />
@@ -622,7 +645,7 @@ export function PersonnelPage() {
   const client = useQueryClient();
   const { hasPermission } = useAuth();
   const [page, setPage] = useState(1);
-  const [filters, setFilters] = useState<{ name?: string; departmentId?: string; status?: string }>({});
+  const [filters, setFilters] = useState<{ keyword?: string; departmentId?: string; status?: string }>({});
   const [selection, setSelection] = useState<string>();
   const [notice, setNotice] = useState("");
   const [accessError, setAccessError] = useState<ApiClientError>();
@@ -697,7 +720,7 @@ export function PersonnelPage() {
   const handleFilterFinish = (values: { name?: string; departmentId?: string; status?: string }) => {
     setPage(1);
     setFilters({
-      name: values.name ? values.name.trim() : undefined,
+      keyword: values.name ? values.name.trim() : undefined,
       departmentId: values.departmentId || undefined,
       status: values.status || undefined,
     });
@@ -739,8 +762,8 @@ export function PersonnelPage() {
         className="business-filters"
         onFinish={handleFilterFinish}
       >
-        <Form.Item name="name" label="Họ tên">
-          <Input allowClear maxLength={100} placeholder="Tìm theo họ tên" />
+        <Form.Item name="name" label="Từ khóa">
+          <Input allowClear maxLength={100} placeholder="Tên, mã NV, SĐT, email hoặc CCCD" />
         </Form.Item>
         {hasPermission("departments.read") && (
           <Form.Item name="departmentId" label="Phòng ban">
@@ -778,7 +801,7 @@ export function PersonnelPage() {
           rowKey="id"
           dataSource={query.isError || isListForbidden ? [] : query.data?.items}
           loading={query.isFetching}
-          scroll={{ x: 780 }}
+          scroll={{ x: 1030 }}
           locale={{ emptyText: <Empty description="Không có hồ sơ phù hợp trong phạm vi được cấp." /> }}
           pagination={{
             current: page,
@@ -788,20 +811,20 @@ export function PersonnelPage() {
             onChange: setPage,
           }}
           columns={[
-            {
-              title: "Nhân viên",
-              dataIndex: "fullName",
-              render: (_, row) => (
-                <>
-                  <Button type="link" onClick={() => setSelection(row.id)}>
-                    {row.fullName}
-                  </Button>
-                  <div className="employee-meta">{row.employeeCode}</div>
-                </>
-              ),
-            },
+            { title: "Mã NV", dataIndex: "employeeCode", width: 110 },
+            { title: "Họ và tên", dataIndex: "fullName", render: (_, row) =>
+              <Button type="link" onClick={() => setSelection(row.id)}>{row.fullName}</Button> },
+            { title: "Phòng ban", dataIndex: "departmentName", render: name => name || "—" },
+            { title: "Chức vụ", dataIndex: "positionName", render: name => name || "—" },
             { title: "Email", dataIndex: "email", render: email => email || "—" },
             { title: "Số điện thoại", dataIndex: "phone", render: phone => phone || "—" },
+            ...(hasPermission("payroll.read_all") ? [{
+              title: "Lương hiện tại (đ)",
+              width: 150,
+              render: (_: unknown, row: Employee) => row.currentMonthlyBase == null
+                ? "—"
+                : displayDecimal(row.currentMonthlyBase),
+            }] : []),
             {
               title: "Trạng thái",
               render: (_, row) => (

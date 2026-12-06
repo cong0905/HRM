@@ -1,7 +1,6 @@
 # Backlog triển khai cho AI
 
-29 nhiệm vụ lõi T00–T28; 7 định hướng sau đồ án P01–P07. Trạng thái hiện tại theo bảng dưới:
-T00–T06 VERIFIED; các task sau chưa bắt đầu. Tạo tài liệu không tự thay bằng chứng triển khai.
+Kế hoạch có 29 nhiệm vụ lõi T00–T28, một đợt kiểm thử nâng cấp SQL cũ và 7 định hướng sau đồ án P01–P07. Xem [backlog.json](backlog.json) để biết trạng thái hiện tại. Bảng dưới giữ các mốc nghiệm thu đã ghi trong từng giai đoạn.
 
 P0 = điều kiện cần để bản đồ án an toàn và đúng nghiệp vụ trong phạm vi chốt; P1 = có thể thu hẹp nếu trễ. Đây là mức ưu tiên kế hoạch, không phải thang CVSS của lỗ hổng. Giờ dưới đây là thời gian bạn cần đọc, chạy, kiểm duyệt và học, **không phải** thời gian lập trình của AI. Khoảng 8 tuần vẫn cần dự phòng cho sửa lỗi, giảng viên và hạ tầng.
 
@@ -12,7 +11,7 @@ Chọn task có mọi phụ thuộc đã Verified, làm từng task trên thay �
 | [T00](tasks/T00.md) | Chốt phạm vi, quy tắc nghiệp vụ và tiêu chí bảo vệ | 1 | P0 | 3–4 | — | **VERIFIED** |
 | [T01](tasks/T01.md) | Đóng băng baseline và dựng kiểm thử hồi quy | 1 | P0 | 3–4 | T00 | **VERIFIED** |
 | [T02](tasks/T02.md) | Sửa đường dựng schema và ràng buộc dữ liệu legacy | 1 | P0 | 3–5 | T01 | **VERIFIED** (Phạm vi EF & Fixture) |
-| [T02-LEGACY-SQL](#) | Nâng cấp DB từ SQL legacy thuần túy (`HRM_Database.sql`) | 6 | P1 | 3–4 | T02 | **UNVERIFIED** (Đầu việc riêng) |
+| [T02-LEGACY-SQL](../db/HuongDanChayDuAn.md#nâng-cấp-cơ-sở-dữ-liệu-được-tạo-bằng-tệp-sql-cũ) | Nâng cấp DB từ SQL legacy thuần túy (`HRM_Database.sql`) | 6 | P1 | 3–4 | T02 | **VERIFIED** (47 dòng, 29 bảng và thử hoàn tác trên SQL Server tách riêng) |
 | [T03](tasks/T03.md) | Khoanh vùng lỗi legacy và lập bản đồ chuyển nghiệp vụ | 1 | P0 | 2–3 | T01 | **VERIFIED** (Codex theo ủy quyền chủ dự án) |
 | [T04](tasks/T04.md) | Nâng runtime và xử lý dependency | 1 | P0 | 2–3 | T01 | **VERIFIED** (Codex theo ủy quyền chủ dự án) |
 | [T05](tasks/T05.md) | Dựng backend và hợp đồng API nền tảng | 2 | P0 | 3–4 | T02, T03, T04 | **VERIFIED** ([signoff](../docs/decisions/T05-signoff.md)) |

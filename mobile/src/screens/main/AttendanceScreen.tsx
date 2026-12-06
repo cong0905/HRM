@@ -5,31 +5,52 @@ import {
   StyleSheet,
   ScrollView,
   ActivityIndicator,
-  TouchableOpacity,
   RefreshControl,
   TextInput,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { Button } from "../../components/Button";
+import { AttendanceNetworkNotice, useAttendanceNetwork } from "../../components/AttendanceNetworkNotice";
+import { AttendanceShiftNotice } from "../../components/AttendanceShiftNotice";
 import { Header } from "../../components/Header";
+import { PageControls } from "../../components/PageControls";
 import { colors } from "../../theme/colors";
 import { spacing } from "../../theme/spacing";
 import { typography } from "../../theme/typography";
 import {
   getOwnTodayAttendance,
   getOwnAttendanceHistory,
+  getAttendanceBusinessDate,
+  getAttendanceShift,
   checkIn,
   checkOut,
+  type AttendanceDateRange,
 } from "../../api/attendance";
 import { getFriendlyErrorMessage } from "../../api/errors";
 import { generateIdempotencyKey } from "../../utils/uuid";
-import type { AttendanceDayResponse } from "../../api/types";
+import type { AttendanceDayResponse, AttendanceShiftResponse } from "../../api/types";
 
 interface AttendanceScreenProps {
   onBack?: () => void;
 }
 
+function validDay(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+const statusLabels: Record<string, string> = {
+  MissingCheckout: "Thiếu giờ ra", Corrected: "Đã điều chỉnh", Complete: "Đủ giờ vào/ra",
+  CheckedIn: "Đang trong ca", Incomplete: "Thiếu giờ ra sau điều chỉnh",
+};
+
 export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({ onBack }) => {
+  const network = useAttendanceNetwork();
+  const refreshNetwork = network.refresh;
   const [todayAttendance, setTodayAttendance] = useState<AttendanceDayResponse | null>(null);
+  const [schedule, setSchedule] = useState<AttendanceShiftResponse | null>();
+  const canWork = schedule?.calendarConfigured && !schedule.approvedLeave;
   const [historyItems, setHistoryItems] = useState<AttendanceDayResponse[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -37,24 +58,40 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({ onBack }) =>
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
   const [note, setNote] = useState<string>("");
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [dataAvailable, setDataAvailable] = useState(false);
+  const [range, setRange] = useState<AttendanceDateRange>({});
+  const [draftFrom, setDraftFrom] = useState("");
+  const [draftTo, setDraftTo] = useState("");
+  const [showDates, setShowDates] = useState(false);
+  const [dateError, setDateError] = useState("");
+  const [presetBusy, setPresetBusy] = useState(false);
 
-  const loadData = useCallback(async (bypassCache = false) => {
+  const loadData = useCallback(async (bypassCache = false, requestedPage = 1) => {
+    setIsLoading(true);
     setErrorBanner(null);
     try {
-      const [todayRes, historyRes] = await Promise.all([
+      const [todayRes, historyRes, shiftRes] = await Promise.all([
         getOwnTodayAttendance(bypassCache),
-        getOwnAttendanceHistory(1, 20, bypassCache),
+        getOwnAttendanceHistory(requestedPage, 20, bypassCache, range),
+        getAttendanceShift().catch(() => null),
       ]);
+      setSchedule(shiftRes);
       setTodayAttendance(todayRes);
       setHistoryItems(historyRes.items || []);
+      setPage(requestedPage);
+      setTotalPages(historyRes.totalPages ?? Math.ceil(historyRes.totalCount / 20));
+      setDataAvailable(true);
     } catch (err) {
+      setDataAvailable(false);
       const friendly = getFriendlyErrorMessage(err, "Không thể tải dữ liệu chấm công.");
       setErrorBanner(friendly.message);
     } finally {
       setIsLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [range]);
 
   useEffect(() => {
     void loadData();
@@ -64,11 +101,51 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({ onBack }) =>
     setRefreshing(true);
     setErrorBanner(null);
     setSuccessBanner(null);
-    void loadData(true);
-  }, [loadData]);
+    refreshNetwork();
+    void loadData(true, page);
+  }, [loadData, page, refreshNetwork]);
+
+  const applyRange = (next: AttendanceDateRange) => {
+    setDraftFrom(next.from || "");
+    setDraftTo(next.to || "");
+    setDateError("");
+    setIsLoading(true);
+    setRange(next);
+  };
+
+  const applyCustomDates = () => {
+    const from = draftFrom.trim();
+    const to = draftTo.trim();
+    if ((from && !validDay(from)) || (to && !validDay(to))) {
+      setDateError("Nhập ngày hợp lệ theo dạng YYYY-MM-DD.");
+      return;
+    }
+    if (from && to && from > to) {
+      setDateError("Ngày kết thúc phải bằng hoặc sau ngày bắt đầu.");
+      return;
+    }
+    applyRange({ from: from || undefined, to: to || undefined });
+  };
+
+  const useBusinessPeriod = async (period: "today" | "month") => {
+    setPresetBusy(true);
+    setDateError("");
+    try {
+      const day = await getAttendanceBusinessDate();
+      if (!validDay(day)) throw new Error("Ngày nghiệp vụ không hợp lệ.");
+      const year = Number(day.slice(0, 4));
+      const month = Number(day.slice(5, 7));
+      applyRange(period === "today" ? { from: day, to: day }
+        : { from: day.slice(0, 7) + "-01", to: new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10) });
+    } catch (error) {
+      setDateError(getFriendlyErrorMessage(error, "Không thể lấy ngày nghiệp vụ.").message);
+    } finally {
+      setPresetBusy(false);
+    }
+  };
 
   const handleCheckIn = async () => {
-    if (isSubmitting) return;
+    if (!dataAvailable || isLoading || isSubmitting || !network.canClock || !canWork) return;
     setIsSubmitting(true);
     setErrorBanner(null);
     setSuccessBanner(null);
@@ -86,6 +163,7 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({ onBack }) =>
     } catch (err) {
       // Mất mạng hoặc timeout: tuyệt đối không coi là thành công
       const friendly = getFriendlyErrorMessage(err, "Chấm công vào thất bại. Vui lòng thử lại.");
+      if (friendly.code?.startsWith("attendance.network_")) refreshNetwork();
       setErrorBanner(friendly.message);
     } finally {
       setIsSubmitting(false);
@@ -93,7 +171,7 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({ onBack }) =>
   };
 
   const handleCheckOut = async () => {
-    if (isSubmitting) return;
+    if (!dataAvailable || isLoading || isSubmitting || !network.canClock || !canWork) return;
     setIsSubmitting(true);
     setErrorBanner(null);
     setSuccessBanner(null);
@@ -114,6 +192,7 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({ onBack }) =>
     } catch (err) {
       // Mất mạng hoặc timeout: tuyệt đối không coi là thành công
       const friendly = getFriendlyErrorMessage(err, "Chấm công ra thất bại. Vui lòng thử lại.");
+      if (friendly.code?.startsWith("attendance.network_")) refreshNetwork();
       setErrorBanner(friendly.message);
     } finally {
       setIsSubmitting(false);
@@ -139,6 +218,7 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({ onBack }) =>
     try {
       const d = new Date(isoString);
       return d.toLocaleDateString("vi-VN", {
+        timeZone: "Asia/Ho_Chi_Minh",
         weekday: "short",
         day: "2-digit",
         month: "2-digit",
@@ -154,8 +234,9 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({ onBack }) =>
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <Header title="Chấm công trực tuyến" onBack={onBack} />
+      <Header title="Chấm công" onBack={onBack} />
       <ScrollView
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.scrollContent}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />
@@ -176,19 +257,19 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({ onBack }) =>
 
         {/* Khối trạng thái hôm nay */}
         <View style={styles.cardToday}>
-          <Text style={styles.sectionSubtitle}>HÔM NAY</Text>
-          <Text style={styles.todayDateText}>{formatDate(new Date().toISOString())}</Text>
+          <Text style={styles.sectionSubtitle}>Ca làm hôm nay</Text>
+          <Text style={styles.todayDateText}>{formatDate(schedule?.serverTimeUtc)}</Text>
 
           <View style={styles.timeRowContainer}>
             <View style={styles.timeBox}>
-              <Text style={styles.timeLabel}>Giờ vào (Check-in)</Text>
+              <Text style={styles.timeLabel}>Giờ vào</Text>
               <Text style={styles.timeValue}>{formatTime(todayAttendance?.checkInUtc)}</Text>
             </View>
 
             <View style={styles.timeDivider} />
 
             <View style={styles.timeBox}>
-              <Text style={styles.timeLabel}>Giờ ra (Check-out)</Text>
+              <Text style={styles.timeLabel}>Giờ ra</Text>
               <Text style={styles.timeValue}>{formatTime(todayAttendance?.checkOutUtc)}</Text>
             </View>
           </View>
@@ -211,64 +292,64 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({ onBack }) =>
                 <Text style={styles.metricVal}>
                   {todayAttendance.confirmedOvertimeMinutes || "0"} ph
                 </Text>
-                <Text style={styles.metricLbl}>OT xác nhận</Text>
+                <Text style={styles.metricLbl}>Tăng ca đã duyệt</Text>
               </View>
             </View>
           )}
 
-          {/* Ô nhập ghi chú */}
-          <TextInput
-            style={styles.noteInput}
-            placeholder="Ghi chú chấm công (tùy chọn)..."
-            placeholderTextColor={colors.textMuted}
-            value={note}
-            onChangeText={setNote}
-            editable={!isSubmitting}
-          />
-
-          {/* Nút bấm hành động */}
-          <View style={styles.actionBtnRow}>
-            <TouchableOpacity
-              style={[
-                styles.actionBtn,
-                styles.checkInBtn,
-                (hasCheckedIn || isSubmitting) && styles.disabledBtn,
-              ]}
-              onPress={handleCheckIn}
-              disabled={hasCheckedIn || isSubmitting}
-            >
-              {isSubmitting && !hasCheckedIn ? (
-                <ActivityIndicator color="#fff" size="small" />
-              ) : (
-                <Text style={styles.actionBtnText}>
-                  {hasCheckedIn ? "Đã Check-in" : "Check-in vào"}
-                </Text>
-              )}
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.actionBtn,
-                styles.checkOutBtn,
-                (!hasCheckedIn || hasCheckedOut || isSubmitting) && styles.disabledBtn,
-              ]}
-              onPress={handleCheckOut}
-              disabled={!hasCheckedIn || hasCheckedOut || isSubmitting}
-            >
-              {isSubmitting && hasCheckedIn && !hasCheckedOut ? (
-                <ActivityIndicator color="#fff" size="small" />
-              ) : (
-                <Text style={styles.actionBtnText}>
-                  {hasCheckedOut ? "Đã Check-out" : "Check-out ra"}
-                </Text>
-              )}
-            </TouchableOpacity>
-          </View>
+          <AttendanceShiftNotice schedule={schedule} />
+          {hasCheckedOut ? (
+            <Text style={styles.completed}>Đã hoàn tất ca làm</Text>
+          ) : (
+            <>
+              <AttendanceNetworkNotice status={network.status} refresh={refreshNetwork} />
+              <TextInput
+                accessibilityLabel="Ghi chú chấm công"
+                style={styles.noteInput}
+                placeholder="Ghi chú (không bắt buộc)"
+                placeholderTextColor={colors.textSecondary}
+                maxLength={200}
+                value={note}
+                onChangeText={setNote}
+                editable={!isSubmitting}
+              />
+              <Button
+                title={hasCheckedIn ? "Ra ca" : "Vào ca"}
+                onPress={hasCheckedIn ? handleCheckOut : handleCheckIn}
+                disabled={!dataAvailable || isLoading || !network.canClock || !canWork}
+                loading={isSubmitting}
+              />
+            </>
+          )}
         </View>
 
         {/* Lịch sử chấm công */}
         <View style={styles.historySection}>
-          <Text style={styles.sectionTitle}>Lịch sử chấm công gần đây</Text>
+          <Text style={styles.sectionTitle}>Lịch sử chấm công</Text>
+          <View style={styles.dateFilters}>
+            <View style={styles.dateShortcuts}>
+              <Button title="Hôm nay" variant="secondary" disabled={presetBusy || isLoading || isSubmitting}
+                onPress={() => void useBusinessPeriod("today")} />
+              <Button title="Tháng này" variant="secondary" disabled={presetBusy || isLoading || isSubmitting}
+                onPress={() => void useBusinessPeriod("month")} />
+              <Button title="Tất cả ngày" variant="secondary" disabled={presetBusy || isLoading || isSubmitting}
+                onPress={() => applyRange({})} />
+            </View>
+            <Text style={styles.appliedRange}>{range.from || range.to
+              ? (range.from || "Đầu lịch sử") + " — " + (range.to || "Hiện tại")
+              : "Đang xem tất cả ngày"}</Text>
+            <Button title={showDates ? "Ẩn khoảng ngày" : "Chọn khoảng ngày"} variant="ghost" onPress={() => setShowDates(!showDates)} />
+            {showDates && <>
+              <Text style={styles.appliedRange}>Từ ngày</Text>
+              <TextInput style={styles.dateInput} accessibilityLabel="Từ ngày" placeholder="YYYY-MM-DD" maxLength={10}
+                autoCorrect={false} autoCapitalize="none" value={draftFrom} onChangeText={setDraftFrom} />
+              <Text style={styles.appliedRange}>Đến ngày</Text>
+              <TextInput style={styles.dateInput} accessibilityLabel="Đến ngày" placeholder="YYYY-MM-DD" maxLength={10}
+                autoCorrect={false} autoCapitalize="none" value={draftTo} onChangeText={setDraftTo} />
+              <Button title="Áp dụng khoảng ngày" disabled={presetBusy || isLoading || isSubmitting} onPress={applyCustomDates} />
+            </>}
+            {dateError ? <Text style={styles.bannerErrorText} accessibilityRole="alert">{dateError}</Text> : null}
+          </View>
 
           {isLoading && !refreshing ? (
             <ActivityIndicator
@@ -276,9 +357,10 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({ onBack }) =>
               color={colors.primary}
               style={{ marginVertical: spacing.lg }}
             />
-          ) : historyItems.length === 0 ? (
+          ) : !dataAvailable ? null : historyItems.length === 0 ? (
             <View style={styles.emptyCard}>
-              <Text style={styles.emptyText}>Chưa có bản ghi chấm công nào.</Text>
+              <Text style={styles.emptyText}>{range.from || range.to
+                ? "Không có bản ghi trong khoảng ngày đã chọn." : "Chưa có bản ghi chấm công nào."}</Text>
             </View>
           ) : (
             historyItems.map((item) => (
@@ -288,12 +370,12 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({ onBack }) =>
                   <View
                     style={[
                       styles.statusPill,
-                      item.status === "DuCong" || item.status === "Approved"
+                      ["DuCong", "Approved", "Complete", "Corrected"].includes(item.status)
                         ? styles.pillSuccess
                         : styles.pillDefault,
                     ]}
                   >
-                    <Text style={styles.pillText}>{item.status}</Text>
+                    <Text style={styles.pillText}>{statusLabels[item.status] || item.status}</Text>
                   </View>
                 </View>
 
@@ -309,6 +391,8 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({ onBack }) =>
               </View>
             ))
           )}
+          <PageControls page={page} totalPages={totalPages} disabled={isLoading || isSubmitting}
+            onChange={next => void loadData(true, next)} />
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -316,6 +400,12 @@ export const AttendanceScreen: React.FC<AttendanceScreenProps> = ({ onBack }) =>
 };
 
 const styles = StyleSheet.create({
+  dateFilters: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 14,
+    padding: spacing.md, gap: spacing.sm, marginBottom: spacing.md },
+  dateShortcuts: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
+  appliedRange: { ...typography.body, color: colors.textPrimary },
+  dateInput: { minHeight: 44, borderWidth: 1, borderColor: colors.border, borderRadius: 8,
+    paddingHorizontal: spacing.sm, color: colors.textPrimary },
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -419,35 +509,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: spacing.radiusSm,
-    padding: spacing.sm,
+    minHeight: 48,
+    padding: spacing.md,
     color: colors.textPrimary,
     backgroundColor: colors.background,
     marginBottom: spacing.md,
     fontSize: 14,
   },
-  actionBtnRow: {
-    flexDirection: "row",
-    gap: spacing.md,
-  },
-  actionBtn: {
-    flex: 1,
-    minHeight: 48,
+  completed: {
+    backgroundColor: colors.successLight,
+    color: colors.success,
+    fontWeight: "700",
+    padding: 12,
     borderRadius: spacing.radiusSm,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  checkInBtn: {
-    backgroundColor: colors.primary,
-  },
-  checkOutBtn: {
-    backgroundColor: "#d97706",
-  },
-  disabledBtn: {
-    opacity: 0.45,
-  },
-  actionBtnText: {
-    ...typography.button,
-    color: "#fff",
   },
   historySection: {
     marginTop: spacing.xs,

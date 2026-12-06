@@ -1,6 +1,7 @@
 using HRM.BLL.Interfaces;
 using HRM.Common.DTOs;
 using HRM.GUI.Helpers;
+using HRM.GUI.Integration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HRM.GUI.Forms.Main.NhanVien
@@ -16,7 +17,9 @@ namespace HRM.GUI.Forms.Main.NhanVien
         private ComboBox? _cboGioiTinh;
         private Label? _lblCount;
         private System.Windows.Forms.Timer? _debounceTimer;
-        private bool _isLoading;
+        private bool _isLoading; // chặn event khi đang khởi tạo
+        private int _filterRevision;
+        private bool _useSharedSalary;
 
         public ucNhanVien() : this(null) { }
 
@@ -27,19 +30,21 @@ namespace HRM.GUI.Forms.Main.NhanVien
             _session = session;
             if (UIHelper.IsDesignTime()) return;
             Load += async (_, _) => await BuildView();
+            Disposed += (_, _) => _debounceTimer?.Dispose();
         }
 
         private async Task BuildView()
         {
             _isLoading = true;
-            var isAdmin = UIHelper.IsAdmin(_session);
+            BackColor = HrmTheme.Canvas;
+            var canManage = UIHelper.IsAdmin(_session) || _session?.CanManageEmployees == true;
 
             // ── Tiêu đề ──────────────────────────────────────────────────────
             Controls.Add(new Label
             {
-                Text = "👥 Danh sách nhân viên",
-                Font = new Font("Segoe UI", 16, FontStyle.Bold),
-                ForeColor = Color.FromArgb(30, 60, 120),
+                Text = "Quản lý nhân viên",
+                Font = new Font("Segoe UI", 19, FontStyle.Bold),
+                ForeColor = HrmTheme.Navy,
                 AutoSize = true,
                 Location = new Point(20, 14)
             });
@@ -48,23 +53,26 @@ namespace HRM.GUI.Forms.Main.NhanVien
             var pnlFilter = new Panel
             {
                 Location = new Point(20, 55),
-                Size = new Size(Width - 40, 38),
+                Size = new Size(Math.Max(0, Width - 40), 90),
+                BackColor = HrmTheme.Surface,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
 
             _txtSearch = new TextBox
             {
-                Location = new Point(0, 5),
+                Location = new Point(105, 5),
                 Size = new Size(250, 28),
                 Font = new Font("Segoe UI", 10),
-                PlaceholderText = "🔍  Tên, mã NV, SĐT, email, CCCD..."
+                AccessibleName = "Tìm nhân viên",
+                PlaceholderText = "Tên, mã nhân viên, số điện thoại, email hoặc CCCD"
             };
             _txtSearch.TextChanged += OnFilterChanged;
             _txtSearch.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) e.SuppressKeyPress = true; };
 
             _cboPhongBan = new ComboBox
             {
-                Location = new Point(260, 5),
+                Location = new Point(0, 56),
+                AccessibleName = "Lọc theo phòng ban",
                 Size = new Size(160, 28),
                 Font = new Font("Segoe UI", 9),
                 DropDownStyle = ComboBoxStyle.DropDownList,
@@ -74,7 +82,8 @@ namespace HRM.GUI.Forms.Main.NhanVien
 
             _cboTrangThai = new ComboBox
             {
-                Location = new Point(430, 5),
+                Location = new Point(170, 56),
+                AccessibleName = "Lọc theo trạng thái",
                 Size = new Size(140, 28),
                 Font = new Font("Segoe UI", 9),
                 DropDownStyle = ComboBoxStyle.DropDownList,
@@ -86,7 +95,8 @@ namespace HRM.GUI.Forms.Main.NhanVien
 
             _cboGioiTinh = new ComboBox
             {
-                Location = new Point(580, 5),
+                Location = new Point(320, 56),
+                AccessibleName = "Lọc theo giới tính",
                 Size = new Size(110, 28),
                 Font = new Font("Segoe UI", 9),
                 DropDownStyle = ComboBoxStyle.DropDownList,
@@ -96,13 +106,13 @@ namespace HRM.GUI.Forms.Main.NhanVien
             _cboGioiTinh.SelectedIndex = 0;
             _cboGioiTinh.SelectedIndexChanged += OnFilterChanged;
 
-            var btnReset = UIHelper.CreateActionButton("↺ Làm mới", new Point(700, 4),
-                new Size(88, 30), Color.FromArgb(150, 160, 180));
+            var btnReset = new Button { Text = "Xóa bộ lọc", Location = new Point(440, 51), Size = new Size(99, 32) };
+            HrmTheme.StyleButton(btnReset);
             btnReset.Click += async (_, _) =>
             {
                 _isLoading = true;
                 _txtSearch.Clear();
-                _cboPhongBan.SelectedIndex = 0;
+                if (_cboPhongBan.Items.Count > 0) _cboPhongBan.SelectedIndex = 0;
                 _cboTrangThai.SelectedIndex = 0;
                 _cboGioiTinh.SelectedIndex = 0;
                 _isLoading = false;
@@ -111,30 +121,42 @@ namespace HRM.GUI.Forms.Main.NhanVien
 
             _lblCount = new Label
             {
-                Location = new Point(798, 10),
-                AutoSize = true,
+                Location = new Point(275, 5),
+                Size = new Size(125, 26),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleRight,
                 Font = new Font("Segoe UI", 9),
-                ForeColor = Color.FromArgb(100, 110, 130)
+                ForeColor = HrmTheme.Muted
             };
 
             pnlFilter.Controls.AddRange(new Control[]
             {
-                _txtSearch, _cboPhongBan, _cboTrangThai, _cboGioiTinh, btnReset, _lblCount
+                UIHelper.CreateFilterLabel("Tìm nhân viên", new Point(0, 10)), _txtSearch,
+                UIHelper.CreateFilterLabel("Phòng ban", new Point(0, 36)), _cboPhongBan,
+                UIHelper.CreateFilterLabel("Trạng thái", new Point(170, 36)), _cboTrangThai,
+                UIHelper.CreateFilterLabel("Giới tính", new Point(320, 36)), _cboGioiTinh, btnReset, _lblCount
             });
+            void LayoutSearch()
+            {
+                _lblCount.Left = Math.Max(200, pnlFilter.ClientSize.Width - _lblCount.Width);
+                _txtSearch.Width = Math.Max(150, _lblCount.Left - _txtSearch.Left - 10);
+            }
+            pnlFilter.SizeChanged += (_, _) => LayoutSearch();
+            LayoutSearch();
             Controls.Add(pnlFilter);
 
             // ── Nút hành động ─────────────────────────────────────────────────
             var pnlActions = new Panel
             {
-                Location = new Point(20, 100),
+                Location = new Point(20, 150),
                 Size = new Size(Width - 40, 36),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
 
-            if (isAdmin)
+            if (canManage)
             {
-                var btnAdd = UIHelper.CreateActionButton("➕ Thêm mới", new Point(0, 3),
-                    new Size(110, 30), Color.FromArgb(46, 204, 113));
+                var btnAdd = new Button { Text = "Thêm nhân viên", Location = new Point(0, 2), Size = new Size(128, 32) };
+                HrmTheme.StyleButton(btnAdd, primary: true);
                 btnAdd.Click += async (_, _) =>
                 {
                     var frm = Program.ServiceProvider.GetRequiredService<frmThemNhanVien>();
@@ -142,8 +164,8 @@ namespace HRM.GUI.Forms.Main.NhanVien
                         await ApplyFilter();
                 };
 
-                var btnEdit = UIHelper.CreateActionButton("✏️ Sửa", new Point(120, 3),
-                    new Size(90, 30), Color.FromArgb(241, 196, 15));
+                var btnEdit = new Button { Text = "Chỉnh sửa", Location = new Point(138, 2), Size = new Size(96, 32) };
+                HrmTheme.StyleButton(btnEdit);
                 btnEdit.Click += async (_, _) =>
                 {
                     if (_dgv == null || _dgv.SelectedRows.Count == 0 || _dgv.SelectedRows[0].DataBoundItem is not NhanVienDTO dto)
@@ -160,8 +182,9 @@ namespace HRM.GUI.Forms.Main.NhanVien
                         await ApplyFilter();
                 };
 
-                var btnDelete = UIHelper.CreateActionButton("🗑️ Xóa", new Point(220, 3),
-                    new Size(90, 30), Color.FromArgb(231, 76, 60));
+                var btnDelete = new Button { Text = "Xóa", Location = new Point(244, 2), Size = new Size(84, 32) };
+                HrmTheme.StyleButton(btnDelete);
+                btnDelete.ForeColor = Color.Firebrick;
                 btnDelete.Click += async (_, _) =>
                 {
                     if (_dgv == null || _dgv.SelectedRows.Count == 0 || _dgv.SelectedRows[0].DataBoundItem is not NhanVienDTO dto)
@@ -192,10 +215,40 @@ namespace HRM.GUI.Forms.Main.NhanVien
 
             // ── DataGridView ───────────────────────────────────────────────────
             _dgv = UIHelper.CreateStyledDataGridView("dgvNhanVien");
-            _dgv.Location = new Point(20, 143);
-            _dgv.Size = new Size(Width - 40, Height - 163);
+            _useSharedSalary = Program.ServiceProvider.GetRequiredService<INhanVienService>() is ApiEmployeeService;
+            var gridTop = canManage ? 196 : 150;
+            _dgv.Location = new Point(20, gridTop);
+            _dgv.Size = new Size(Math.Max(0, Width - 40), Math.Max(0, Height - gridTop - 20));
             _dgv.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             _dgv.DataBindingComplete += ApplyColumnHeaders;
+            _dgv.CellFormatting += (_, e) =>
+            {
+                if (e.RowIndex < 0 || e.CellStyle is null) return;
+                var property = _dgv.Columns[e.ColumnIndex].DataPropertyName;
+                if (_useSharedSalary && property == nameof(NhanVienDTO.MucLuong) &&
+                    _dgv.Rows[e.RowIndex].DataBoundItem is NhanVienDTO employee)
+                {
+                    e.Value = employee.MucLuongHieuLuc?.ToString("#,0.##", System.Globalization.CultureInfo.GetCultureInfo("vi-VN")) ?? "—";
+                    e.FormattingApplied = true;
+                    return;
+                }
+                if (property != nameof(NhanVienDTO.TrangThai)) return;
+                var status = e.Value as string;
+                e.CellStyle.ForeColor = status switch
+                {
+                    "Đang làm việc" => Color.FromArgb(6, 95, 70),
+                    "Đình chỉ" or "Nghỉ phép" => Color.FromArgb(146, 64, 14),
+                    "Đã nghỉ việc" or "Nghỉ việc" => Color.FromArgb(153, 27, 27),
+                    _ => HrmTheme.Muted
+                };
+                e.CellStyle.BackColor = status switch
+                {
+                    "Đang làm việc" => Color.FromArgb(236, 253, 245),
+                    "Đình chỉ" or "Nghỉ phép" => Color.FromArgb(255, 251, 235),
+                    "Đã nghỉ việc" or "Nghỉ việc" => Color.FromArgb(254, 242, 242),
+                    _ => HrmTheme.Tint
+                };
+            };
             Controls.Add(_dgv);
             _debounceTimer = new System.Windows.Forms.Timer { Interval = 400 };
             _debounceTimer.Tick += async (_, _) =>
@@ -216,6 +269,7 @@ namespace HRM.GUI.Forms.Main.NhanVien
                 using var scope = Program.ServiceProvider.CreateScope();
                 var phongBanSvc = scope.ServiceProvider.GetRequiredService<IPhongBanService>();
                 var phongBans = await phongBanSvc.GetAllAsync();
+                if (IsDisposed || Disposing) return;
 
                 _cboPhongBan!.Items.Clear();
                 _cboPhongBan.Items.Add("Tất cả phòng ban");
@@ -229,7 +283,8 @@ namespace HRM.GUI.Forms.Main.NhanVien
 
         private void OnFilterChanged(object? sender, EventArgs e)
         {
-            if (_isLoading) return;
+            if (_isLoading) return; // Không tìm kiếm khi đang khởi tạo giao diện
+            _filterRevision++;
 
             if (sender is TextBox)
             {
@@ -245,6 +300,8 @@ namespace HRM.GUI.Forms.Main.NhanVien
 
         private async Task ApplyFilter()
         {
+            if (IsDisposed || Disposing) return;
+            var revision = ++_filterRevision;
             try
             {
                 var keyword = _txtSearch?.Text.Trim();
@@ -260,15 +317,17 @@ namespace HRM.GUI.Forms.Main.NhanVien
                 using var scope = Program.ServiceProvider.CreateScope();
                 var svc = scope.ServiceProvider.GetRequiredService<INhanVienService>();
                 var data = await svc.FilterAsync(keyword, maPhongBan, trangThai, gioiTinh);
+                if (IsDisposed || Disposing || revision != _filterRevision) return;
 
                 if (_dgv != null)
                     _dgv.DataSource = data;
 
                 if (_lblCount != null)
-                    _lblCount.Text = $"Tìm thấy: {data.Count} nhân viên";
+                    _lblCount.Text = $"{data.Count:N0} hồ sơ";
             }
             catch (Exception ex)
             {
+                if (IsDisposed || Disposing || revision != _filterRevision) return;
                 MessageBox.Show($"Lỗi tìm kiếm: {ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
@@ -281,17 +340,19 @@ namespace HRM.GUI.Forms.Main.NhanVien
                 col.MinimumWidth = 90;
                 switch (col.DataPropertyName)
                 {
-                    case "MaNV": col.HeaderText = "Mã NV"; col.DisplayIndex = 0; col.Width = 90; break;
-                    case "HoTen": col.HeaderText = "Họ và Tên"; col.MinimumWidth = 150; col.DisplayIndex = 1; break;
-                    case "TenPhongBan": col.HeaderText = "Phòng Ban"; col.MinimumWidth = 120; col.DisplayIndex = 2; break;
-                    case "TenChucVu": col.HeaderText = "Chức Vụ"; col.MinimumWidth = 120; col.DisplayIndex = 3; break;
+                    case "MaNV": ConfigureOverviewColumn(col, "Mã NV", 0, 102); break;
+                    case "HoTen": ConfigureOverviewColumn(col, "Họ và tên", 1, 144); break;
+                    case "TenPhongBan": ConfigureOverviewColumn(col, "Phòng ban", 2, 169); break;
+                    case "TenChucVu": ConfigureOverviewColumn(col, "Chức vụ", 3, 96); break;
+                    case "TrangThai": ConfigureOverviewColumn(col, "Trạng thái", 4, 116); break;
                     case "MucLuong":
-                        col.HeaderText = "Mức Lương";
+                        col.HeaderText = _useSharedSalary ? "Lương hiện tại (đ)" : "Mức lương";
+                        col.Visible = !_useSharedSalary || _session?.CanReadTeamPayroll == true || UIHelper.IsAdmin(_session);
+                        if (_useSharedSalary) col.SortMode = DataGridViewColumnSortMode.NotSortable;
                         col.DefaultCellStyle.Format = "N0";
                         col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
-                        col.DisplayIndex = 4;
+                        col.DisplayIndex = 5;
                         break;
-                    case "TrangThai": col.HeaderText = "Trạng Thái"; col.DisplayIndex = 5; break;
                     case "SoDienThoai": col.HeaderText = "SĐT"; break;
                     case "Email": col.HeaderText = "Email"; col.MinimumWidth = 150; break;
                     case "NgaySinh": col.HeaderText = "Ngày Sinh"; col.DefaultCellStyle.Format = "dd/MM/yyyy"; break;
@@ -308,6 +369,15 @@ namespace HRM.GUI.Forms.Main.NhanVien
                         break;
                 }
             }
+        }
+
+        private static void ConfigureOverviewColumn(DataGridViewColumn column, string title, int index, int width)
+        {
+            column.HeaderText = title;
+            column.DisplayIndex = index;
+            column.MinimumWidth = 70;
+            column.AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+            column.Width = width;
         }
     }
 }

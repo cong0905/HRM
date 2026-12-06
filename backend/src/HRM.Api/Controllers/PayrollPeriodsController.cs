@@ -45,8 +45,9 @@ public sealed class PayrollPeriodsController(
         [FromQuery, Range(1, int.MaxValue)] int page = 1,
         [FromQuery, Range(1, 100)] int pageSize = 20)
     {
-        var periodExists = await db.PayrollPeriods.AnyAsync(p => p.Id == id, token);
-        if (!periodExists) return ProblemResult(404, "payroll.period_not_found");
+        var period = await db.PayrollPeriods.Where(p => p.Id == id)
+            .Select(p => new { p.PeriodCode, p.Status }).SingleOrDefaultAsync(token);
+        if (period is null) return ProblemResult(404, "payroll.period_not_found");
 
         var query = db.Payslips.AsNoTracking().Where(p => p.PeriodId == id);
         var total = await query.LongCountAsync(token);
@@ -61,8 +62,9 @@ public sealed class PayrollPeriodsController(
                 p.PeriodId,
                 p.EmployeeId,
                 p.Amount,
-                p.Status,
-                p.PublishedAtUtc))
+                period.Status == "Locked" && p.Status == "Published" ? "Locked" : p.Status,
+                p.PublishedAtUtc,
+                period.PeriodCode))
             .ToListAsync(token);
 
         return Ok(new PagedResult<PayslipResponse>(items, page, pageSize, total));

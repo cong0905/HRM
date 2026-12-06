@@ -15,12 +15,15 @@ using Microsoft.EntityFrameworkCore;
 namespace HRM.Next.Api.Controllers;
 
 public sealed record OrganizationWriteRequest([Required, StringLength(100)] string Name,
-    [Required, StringLength(500)] string Reason, string? ExpectedName = null);
+    [Required, StringLength(500)] string Reason, string? ExpectedName = null, DepartmentDetailsRequest? Details = null);
+public sealed record DepartmentDetailsRequest([StringLength(1000)] string? Description = null,
+    [StringLength(250)] string? Location = null, [StringLength(30)] string? Status = null,
+    [Range(typeof(decimal), "0", "9999999999999999.99")] decimal? Budget = null, Guid? ManagerId = null, DateOnly? FoundedOn = null);
 public sealed record OrganizationDeleteRequest([Required] string ExpectedName, [Required, StringLength(500)] string Reason);
-public sealed record PositionResponse(Guid Id, string Name, DateTimeOffset CreatedAtUtc);
+public sealed record PositionResponse(Guid Id, string Name, DateTimeOffset CreatedAtUtc, int? DesktopId = null);
 
 [ApiController, Route("api/v1")]
-public sealed class OrganizationController(HrmDbContext db, IAuditRepository audit, ISecurityContext security, TimeProvider clock) : ControllerBase
+public sealed class OrganizationController(HrmDbContext db, DesktopDepartmentProjection desktop, IAuditRepository audit, ISecurityContext security, TimeProvider clock) : ControllerBase
 {
     private ObjectResult Failure(int status, string code) => new(ApiProblems.Create(HttpContext, status, code))
         { StatusCode = status, ContentTypes = { "application/problem+json" } };
@@ -37,6 +40,11 @@ public sealed class OrganizationController(HrmDbContext db, IAuditRepository aud
         var total = await query.LongCountAsync(token);
         var items = await query.OrderBy(p => p.Name).ThenBy(p => p.Id).Skip((page - 1) * pageSize).Take(pageSize)
             .Select(p => new PositionResponse(p.Id, p.Name, p.CreatedAtUtc)).ToListAsync(token);
+        if (desktop.Enabled && items.Count > 0)
+        {
+            var keys = await desktop.PositionKeysAsync(token);
+            items = items.Select(item => item with { DesktopId = keys.GetValueOrDefault(item.Id) }).ToList();
+        }
         return Ok(new PagedResult<PositionResponse>(items, page, pageSize, total));
     }
 
@@ -91,6 +99,18 @@ public sealed class OrganizationController(HrmDbContext db, IAuditRepository aud
             if (id.HasValue && item.Name != request.ExpectedName) return Failure(409, "resource.conflict");
             if (await db.Departments.AnyAsync(p => p.Name == name && p.Id != item.Id, token)) return Failure(409, "organization.duplicate_name");
             item.Rename(name);
+            if (request.Details is { } details)
+            {
+                if (details.ManagerId.HasValue && !await db.EmployeeProfiles.AnyAsync(e => e.Id == details.ManagerId, token))
+                    return Failure(400, "organization.invalid_manager");
+                if (details.Budget.HasValue && decimal.Round(details.Budget.Value, 2) != details.Budget.Value)
+                    return Failure(400, "organization.invalid_budget");
+                item.UpdateDetails(details.Description, details.Location, details.Status, details.Budget, details.ManagerId, details.FoundedOn);
+            }
+            if (desktop.Enabled && (item.Description?.Length > 500 || item.Location?.Length > 200 ||
+                (item.Status is not null and not ("Hoạt động" or "Tạm ngừng" or "Đã giải thể"))))
+                return Failure(400, "organization.desktop_limits");
+            await desktop.SaveAsync(item, token);
             if (!id.HasValue) db.Departments.Add(item);
             result = new(item.Id, item.Name, item.CreatedAtUtc);
         }
@@ -104,7 +124,7 @@ public sealed class OrganizationController(HrmDbContext db, IAuditRepository aud
     {
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
         await LockAsync(token);
-        if (await db.EmployeeProfiles.AnyAsync(e => position ? e.PositionId == id : e.DepartmentId == id, token)) return Failure(409, "organization.in_use");
+        if ((position || !desktop.Enabled) && await db.EmployeeProfiles.AnyAsync(e => position ? e.PositionId == id : e.DepartmentId == id, token)) return Failure(409, "organization.in_use");
         if (position)
         {
             var item = await db.Positions.SingleOrDefaultAsync(p => p.Id == id, token);
@@ -114,13 +134,19 @@ public sealed class OrganizationController(HrmDbContext db, IAuditRepository aud
         }
         else
         {
-            var item = await db.Departments.SingleOrDefaultAsync(p => p.Id == id, token);
+            var item = await db.Departments.AsTracking().SingleOrDefaultAsync(p => p.Id == id, token);
             if (item is null) return Failure(404, "organization.not_found");
             if (item.Name != request.ExpectedName) return Failure(409, "resource.conflict");
-            db.Departments.Remove(item);
+            if (desktop.Enabled)
+            {
+                if (item.Status == "Đã giải thể") return NoContent();
+                item.UpdateDetails(item.Description, item.Location, "Đã giải thể", item.Budget, item.ManagerId, item.FoundedOn);
+                await desktop.SaveAsync(item, token);
+            }
+            else db.Departments.Remove(item);
         }
         await db.SaveChangesAsync(token);
-        await Audit(position, id, "deleted", request.Reason, token);
+        await Audit(position, id, !position && desktop.Enabled ? "dissolved" : "deleted", request.Reason, token);
         await tx.CommitAsync(token);
         return NoContent();
     }

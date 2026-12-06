@@ -53,6 +53,9 @@ function renderAppWithInitialRoute(
         })
       );
     }
+    if (url.includes("/api/v1/leave-requests?")) {
+      return Promise.resolve(Response.json({ items: [], totalCount: 0, page: 1, pageSize: 20 }));
+    }
     return Promise.reject(new Error(`Unhandled URL: ${url}`));
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -122,6 +125,19 @@ describe("Permission-Based Navigation and Route Protection Tests", () => {
     });
   });
 
+  it("uses the app shell for embedded pages while keeping access checks", async () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 HRMNativeWorkspace/1");
+    const employee = { id: "employee-id", username: "employee", roles: ["Employee"], permissions: [] };
+    const first = renderAppWithInitialRoute(["/change-password"], employee);
+    await screen.findByRole("heading", { name: /Đổi mật khẩu tài khoản$/ });
+    expect(screen.queryByLabelText("Tài khoản cá nhân")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Mở menu điều hướng")).not.toBeInTheDocument();
+    first.unmount();
+    const denied = renderAppWithInitialRoute(["/audit"], employee);
+    await screen.findByText(/403 - Không có quyền truy cập/);
+    denied.unmount();
+  });
+
   it("SystemAdmin without HR/Payroll permissions DOES NOT see Personnel or Payroll menu items", async () => {
     // Literal permissions from backend HrmPermissions.RolePermissions[HrmRoles.SystemAdmin]
     const systemAdminUser = {
@@ -131,30 +147,33 @@ describe("Permission-Based Navigation and Route Protection Tests", () => {
       permissions: [
         "calendar.read",
         "calendar.manage",
+        "attendance.networks_manage",
         "departments.read",
         "departments.manage",
         "accounts.manage",
         "accounts.assign_roles",
         "hr.scope_manage",
         "audit.read",
+        "recruitment.manage",
+        "performance.manage",
       ],
     };
 
     renderAppWithInitialRoute(["/"], systemAdminUser);
 
-    await waitFor(() => {
-      expect(screen.getByText("Chào mừng trở lại, sysadmin!")).toBeInTheDocument();
-    });
+    expect(await screen.findByRole("heading", { name: "Tổng quan hệ thống" }, { timeout: 5000 })).toBeInTheDocument();
 
     const navigation = screen.getByLabelText("Điều hướng chính");
     expect(navigation.querySelector('a[href="/"]')).toHaveTextContent("Tổng quan");
-    expect(navigation.querySelector('a[href="/admin"]')).toHaveTextContent("Quản trị");
+    expect(navigation.querySelector('a[href="/admin"]')).toHaveTextContent("Tài khoản");
+    expect(navigation.querySelector('a[href="/attendance/networks"]')).toHaveTextContent("Mạng chấm công");
 
     // SystemAdmin must not inherit HR or Payroll navigation by default.
     expect(navigation.querySelector('a[href="/personnel"]')).not.toBeInTheDocument();
     expect(navigation.querySelector('a[href="/payroll"]')).not.toBeInTheDocument();
-    expect(screen.queryByText("Hồ sơ Nhân sự")).not.toBeInTheDocument();
-    expect(screen.queryByText("Bảng lương")).not.toBeInTheDocument();
+    const content = screen.getByRole("main");
+    expect(content.querySelector('a[href="/personnel"]')).not.toBeInTheDocument();
+    expect(content.querySelector('a[href="/payroll"]')).not.toBeInTheDocument();
   });
 
   it("User with employees.read sees Personnel menu item", async () => {
@@ -167,11 +186,23 @@ describe("Permission-Based Navigation and Route Protection Tests", () => {
 
     renderAppWithInitialRoute(["/"], hrUser);
 
-    await waitFor(() => {
-      expect(screen.getByText("Chào mừng trở lại, hr_manager!")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Tổng quan hệ thống" })).toBeInTheDocument();
+
+    expect(screen.getByLabelText("Điều hướng chính").querySelector('a[href="/personnel"]')).toHaveTextContent("Nhân viên");
+  });
+
+  it("shows employee leave requests as a read-only view for payroll in the mobile workspace", async () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 HRMNativeWorkspace/1");
+    renderAppWithInitialRoute(["/leave"], {
+      id: "payroll-id",
+      username: "payroll",
+      roles: ["Payroll"],
+      permissions: ["leaves.read_all"],
     });
 
-    expect(screen.getByLabelText("Điều hướng chính").querySelector('a[href="/personnel"]')).toHaveTextContent("Nhân sự");
+    await screen.findByRole("tab", { name: "Đơn của nhân viên" });
+    expect(screen.queryByRole("tab", { name: "Hàng đợi duyệt" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Quỹ phép năm" })).not.toBeInTheDocument();
   });
 
   it("renders 403 Forbidden screen when user attempts direct URL to unauthorized route", async () => {
@@ -200,10 +231,8 @@ describe("Permission-Based Navigation and Route Protection Tests", () => {
 
     renderAppWithInitialRoute(["/personnel"], hrUser);
 
-    await waitFor(() => {
-      expect(screen.getAllByText("Đã xảy ra sự cố").length).toBeGreaterThan(0);
-      expect(screen.getByRole("region", { name: "Danh sách nhân viên" })).toBeInTheDocument();
-    });
+    expect(await screen.findByRole("region", { name: "Danh sách nhân viên" }, { timeout: 5000 })).toBeInTheDocument();
+    expect((await screen.findAllByText("Đã xảy ra sự cố")).length).toBeGreaterThan(0);
 
     // Verification: Absolutely NO fake data counters or fake tables
     expect(screen.queryByText("Tổng số nhân viên: 150")).not.toBeInTheDocument();

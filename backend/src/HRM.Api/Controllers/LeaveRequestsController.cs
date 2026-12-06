@@ -1,3 +1,4 @@
+using HRM.Next.Domain.Leave;
 using System.ComponentModel.DataAnnotations;
 using HRM.Next.Api.Errors;
 using HRM.Next.Application.Authorization;
@@ -14,6 +15,9 @@ public sealed class LeaveRequestsController(ILeaveService leaveService) : Contro
 {
     private ObjectResult ProblemResult(int status, string code) =>
         new(ApiProblems.Create(HttpContext, status, code)) { StatusCode = status, ContentTypes = { "application/problem+json" } };
+
+    [HttpGet("types"), Authorize]
+    public IReadOnlyList<LeaveType> Types() => LeaveType.All;
 
     [HttpPost(Name = "CreateLeaveRequest")]
     [Authorize]
@@ -55,10 +59,13 @@ public sealed class LeaveRequestsController(ILeaveService leaveService) : Contro
         [FromQuery] Guid? employeeId = null,
         [FromQuery] int? year = null,
         [FromQuery] string? status = null,
+        [FromQuery] DateOnly? from = null,
+        [FromQuery] DateOnly? to = null,
+        [FromQuery, StringLength(150)] string? keyword = null,
         [FromQuery, Range(1, int.MaxValue)] int page = 1,
         [FromQuery, Range(1, 100)] int pageSize = 20)
     {
-        var result = await leaveService.ListRequestsAsync(employeeId, year, status, page, pageSize, token);
+        var result = await leaveService.ListRequestsAsync(employeeId, year, status, from, to, keyword, page, pageSize, token);
         return Ok(result);
     }
 

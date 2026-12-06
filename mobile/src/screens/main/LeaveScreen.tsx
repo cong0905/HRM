@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import {
   View,
   Text,
@@ -8,10 +8,15 @@ import {
   TouchableOpacity,
   RefreshControl,
   TextInput,
-  Alert,
+  Modal,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Header } from "../../components/Header";
+import { Button } from "../../components/Button";
+import { PageControls } from "../../components/PageControls";
+import { LeaveRequestCalendar } from "./LeaveRequestCalendar";
 import { colors } from "../../theme/colors";
 import { spacing } from "../../theme/spacing";
 import { typography } from "../../theme/typography";
@@ -20,8 +25,11 @@ import {
   getMyLeaveRequests,
   createLeaveRequest,
   cancelLeaveRequest,
+  getLeaveRequest,
+  getLeaveTypes,
+  type LeaveType,
 } from "../../api/leave";
-import { getFriendlyErrorMessage } from "../../api/errors";
+import { ApiClientError, getFriendlyErrorMessage } from "../../api/errors";
 import { generateIdempotencyKey } from "../../utils/uuid";
 import type { LeaveBalanceResponse, LeaveRecordResponse } from "../../api/types";
 
@@ -35,27 +43,55 @@ export const LeaveScreen: React.FC<LeaveScreenProps> = ({ onBack }) => {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const creationInFlight = useRef(false);
+  const creationReceipt = useRef<{ draft: string; key: string } | undefined>(undefined);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [cancelItem, setCancelItem] = useState<LeaveRecordResponse>();
+  const [calendarItem, setCalendarItem] = useState<LeaveRecordResponse>();
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelError, setCancelError] = useState("");
+  const [cancelNeedsReload, setCancelNeedsReload] = useState(false);
+  const [loadingCancelItem, setLoadingCancelItem] = useState(false);
+  const cancellationInFlight = useRef(false);
+  const cancellationReceipt = useRef<{ draft: string; key: string } | undefined>(undefined);
 
   // Form tạo đơn nghỉ phép
   const [showCreateForm, setShowCreateForm] = useState<boolean>(false);
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
+  const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([{ code: "Annual", label: "Phép năm", paid: true, usesAnnualBalance: true }]);
+  const [leaveType, setLeaveType] = useState("Annual");
   const [reason, setReason] = useState<string>("");
   const [formError, setFormError] = useState<string | null>(null);
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [dataAvailable, setDataAvailable] = useState(false);
 
-  const loadData = useCallback(async (bypassCache = false) => {
+  useEffect(() => {
+    const controller = new AbortController();
+    getLeaveTypes(controller.signal).then(types => { if (!controller.signal.aborted) setLeaveTypes(types); })
+      .catch(() => { /* Annual remains available during catalog outages. */ });
+    return () => controller.abort();
+  }, []);
+
+  const loadData = useCallback(async (bypassCache = false, requestedPage = 1) => {
+    setIsLoading(true);
+    setBannerError(null);
     try {
       const currentYear = new Date().getFullYear();
       const [balRes, reqRes] = await Promise.all([
         getMyLeaveBalances(currentYear, bypassCache),
-        getMyLeaveRequests(1, 20, bypassCache),
+        getMyLeaveRequests(requestedPage, 20, bypassCache),
       ]);
       setBalances(balRes || []);
       setRequests(reqRes.items || []);
+      setPage(requestedPage);
+      setTotalPages(reqRes.totalPages ?? Math.ceil(reqRes.totalCount / 20));
+      setDataAvailable(true);
     } catch (err) {
+      setDataAvailable(false);
       const friendly = getFriendlyErrorMessage(err, "Không thể tải dữ liệu phép.");
       setBannerError(friendly.message);
     } finally {
@@ -72,10 +108,11 @@ export const LeaveScreen: React.FC<LeaveScreenProps> = ({ onBack }) => {
     setRefreshing(true);
     setBannerError(null);
     setBannerSuccess(null);
-    void loadData(true);
-  }, [loadData]);
+    void loadData(true, page);
+  }, [loadData, page]);
 
   const handleCreateRequest = async () => {
+    if (creationInFlight.current) return;
     setFormError(null);
     const trimmedStart = startDate.trim();
     const trimmedEnd = endDate.trim();
@@ -102,70 +139,104 @@ export const LeaveScreen: React.FC<LeaveScreenProps> = ({ onBack }) => {
       return;
     }
 
+    const input = { startDate: trimmedStart, endDate: trimmedEnd, reason: trimmedReason, leaveTypeCode: leaveType };
+    const draft = JSON.stringify(input);
+    if (creationReceipt.current?.draft !== draft) {
+      creationReceipt.current = { draft, key: generateIdempotencyKey() };
+    }
+    creationInFlight.current = true;
     setIsSubmitting(true);
     setBannerError(null);
     setBannerSuccess(null);
 
-    const idempotencyKey = generateIdempotencyKey();
-
     try {
-      await createLeaveRequest(
-        {
-          startDate: trimmedStart,
-          endDate: trimmedEnd,
-          reason: trimmedReason,
-        },
-        idempotencyKey
-      );
+      await createLeaveRequest(input, creationReceipt.current.key);
+      creationReceipt.current = undefined;
 
       setBannerSuccess("Tạo đơn nghỉ phép thành công. Đơn đang chờ cấp quản lý phê duyệt.");
       setShowCreateForm(false);
       setStartDate("");
       setEndDate("");
       setReason("");
+      setLeaveType("Annual");
       // Tải lại dữ liệu sau khi tạo đơn
       void loadData(true);
     } catch (err) {
       const friendly = getFriendlyErrorMessage(err, "Tạo đơn nghỉ phép thất bại.");
-      setFormError(friendly.message);
+      const couldHaveBeenSent = err instanceof ApiClientError && (err.isNetworkError || err.status >= 500);
+      setFormError(couldHaveBeenSent
+        ? "Chưa nhận được xác nhận. Giữ nguyên nội dung và nhấn Gửi đơn để thử lại."
+        : friendly.message);
     } finally {
+      creationInFlight.current = false;
       setIsSubmitting(false);
     }
   };
 
-  const handleCancelRequest = async (item: LeaveRecordResponse) => {
-    if (cancellingId) return;
+  const openCancellation = (item: LeaveRecordResponse) => {
+    setCancelReason("");
+    setCancelError("");
+    setCancelNeedsReload(false);
+    setCancelItem(item);
+  };
 
+  const closeCancellation = () => {
+    if (!cancellationInFlight.current && !loadingCancelItem) setCancelItem(undefined);
+  };
+
+  const reloadCancellation = async (item: LeaveRecordResponse) => {
+    setLoadingCancelItem(true);
+    setCancelError("");
+    try {
+      const latest = await getLeaveRequest(item.id);
+      setCancelItem(latest);
+      setRequests(previous => previous.map(row => row.id === latest.id ? latest : row));
+      setCancelNeedsReload(false);
+    } catch (err) {
+      setCancelError(getFriendlyErrorMessage(err, "Không thể tải trạng thái mới của đơn.").message);
+    } finally {
+      setLoadingCancelItem(false);
+    }
+  };
+
+  const handleCancelRequest = async (item: LeaveRecordResponse) => {
+    if (cancellationInFlight.current || cancelNeedsReload || item.status !== "Pending") return;
+    cancellationInFlight.current = true;
     setCancellingId(item.id);
+    setCancelError("");
     setBannerError(null);
     setBannerSuccess(null);
 
-    const idempotencyKey = generateIdempotencyKey();
+    const reasonToSend = cancelReason.trim();
+    const draft = JSON.stringify([item.id, item.rowVersion, reasonToSend]);
+    if (cancellationReceipt.current?.draft !== draft) {
+      cancellationReceipt.current = { draft, key: generateIdempotencyKey() };
+    }
 
     try {
-      await cancelLeaveRequest(
-        item.id,
-        "Nhân viên chủ động hủy đơn qua ứng dụng",
-        item.rowVersion || undefined,
-        idempotencyKey
-      );
+      await cancelLeaveRequest(item.id, reasonToSend, item.rowVersion || undefined, cancellationReceipt.current.key);
+      cancellationReceipt.current = undefined;
+      setCancelItem(undefined);
       setBannerSuccess(`Đã hủy thành công đơn nghỉ phép ngày ${item.startDate}.`);
-      void loadData(true);
+      void loadData(true, page);
     } catch (err) {
       const friendly = getFriendlyErrorMessage(err, "Không thể hủy đơn nghỉ phép này.");
-      setBannerError(friendly.message);
+      setCancelError(friendly.message);
+      if (err instanceof ApiClientError && err.status === 409) setCancelNeedsReload(true);
     } finally {
+      cancellationInFlight.current = false;
       setCancellingId(null);
     }
   };
 
-  const currentBalance = balances[0];
+  const currentBalance = dataAvailable ? balances[0] : undefined;
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <Header title="Quản lý nghỉ phép" onBack={onBack} />
+      <Header title="Nghỉ phép" onBack={onBack} />
       <ScrollView
         contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />
         }
@@ -200,14 +271,14 @@ export const LeaveScreen: React.FC<LeaveScreenProps> = ({ onBack }) => {
             <View style={styles.balanceDivider} />
 
             <View style={styles.balanceCol}>
-              <Text style={styles.balanceNum}>{currentBalance?.usedDays ?? "0"}</Text>
+              <Text style={styles.balanceNum}>{currentBalance?.usedDays ?? "—"}</Text>
               <Text style={styles.balanceLabel}>Đã sử dụng</Text>
             </View>
 
             <View style={styles.balanceDivider} />
 
             <View style={styles.balanceCol}>
-              <Text style={styles.balanceNum}>{currentBalance?.allocatedDays ?? "12"}</Text>
+              <Text style={styles.balanceNum}>{currentBalance?.allocatedDays ?? "—"}</Text>
               <Text style={styles.balanceLabel}>Được cấp</Text>
             </View>
           </View>
@@ -217,26 +288,35 @@ export const LeaveScreen: React.FC<LeaveScreenProps> = ({ onBack }) => {
         {!showCreateForm ? (
           <TouchableOpacity
             style={styles.openFormBtn}
+            accessibilityRole="button"
             onPress={() => {
               setShowCreateForm(true);
               setFormError(null);
             }}
           >
-            <Text style={styles.openFormBtnText}>+ Tạo đơn xin nghỉ phép</Text>
+            <Text style={styles.openFormBtnText}>Tạo đơn nghỉ phép</Text>
           </TouchableOpacity>
         ) : (
           /* Form tạo đơn nghỉ phép */
           <View style={styles.formCard}>
-            <Text style={styles.formTitle}>Tạo đơn xin nghỉ phép mới</Text>
+            <Text accessibilityRole="header" style={styles.formTitle}>Đơn nghỉ phép mới</Text>
 
+            <Text style={styles.inputLabel}>Loại nghỉ phép</Text>
+            <View style={styles.leaveTypeChoices}>
+              {leaveTypes.map(type => <TouchableOpacity key={type.code} accessibilityRole="radio"
+                accessibilityState={{ checked: leaveType === type.code }} disabled={isSubmitting}
+                style={[styles.leaveTypeChoice, leaveType === type.code && styles.leaveTypeSelected]}
+                onPress={() => setLeaveType(type.code)}><Text style={styles.leaveTypeText}>{type.label}</Text></TouchableOpacity>)}
+            </View>
             {formError && (
               <View style={styles.formErrorBox}>
                 <Text style={styles.formErrorText}>{formError}</Text>
               </View>
             )}
 
-            <Text style={styles.inputLabel}>Từ ngày (YYYY-MM-DD):</Text>
+            <Text style={styles.inputLabel}>Từ ngày (năm-tháng-ngày)</Text>
             <TextInput
+              accessibilityLabel="Từ ngày"
               style={styles.input}
               placeholder="VD: 2026-11-20"
               placeholderTextColor={colors.textMuted}
@@ -245,8 +325,9 @@ export const LeaveScreen: React.FC<LeaveScreenProps> = ({ onBack }) => {
               editable={!isSubmitting}
             />
 
-            <Text style={styles.inputLabel}>Đến ngày (YYYY-MM-DD):</Text>
+            <Text style={styles.inputLabel}>Đến ngày (năm-tháng-ngày)</Text>
             <TextInput
+              accessibilityLabel="Đến ngày"
               style={styles.input}
               placeholder="VD: 2026-11-21"
               placeholderTextColor={colors.textMuted}
@@ -255,8 +336,9 @@ export const LeaveScreen: React.FC<LeaveScreenProps> = ({ onBack }) => {
               editable={!isSubmitting}
             />
 
-            <Text style={styles.inputLabel}>Lý do nghỉ phép:</Text>
+            <Text style={styles.inputLabel}>Lý do nghỉ phép</Text>
             <TextInput
+              accessibilityLabel="Lý do nghỉ phép"
               style={[styles.input, styles.textArea]}
               placeholder="Nhập lý do chi tiết..."
               placeholderTextColor={colors.textMuted}
@@ -270,6 +352,7 @@ export const LeaveScreen: React.FC<LeaveScreenProps> = ({ onBack }) => {
             <View style={styles.formBtnRow}>
               <TouchableOpacity
                 style={styles.cancelBtn}
+                accessibilityRole="button"
                 onPress={() => setShowCreateForm(false)}
                 disabled={isSubmitting}
               >
@@ -278,6 +361,8 @@ export const LeaveScreen: React.FC<LeaveScreenProps> = ({ onBack }) => {
 
               <TouchableOpacity
                 style={[styles.submitBtn, isSubmitting && styles.disabledBtn]}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: isSubmitting, busy: isSubmitting }}
                 onPress={handleCreateRequest}
                 disabled={isSubmitting}
               >
@@ -301,7 +386,7 @@ export const LeaveScreen: React.FC<LeaveScreenProps> = ({ onBack }) => {
               color={colors.primary}
               style={{ marginVertical: spacing.lg }}
             />
-          ) : requests.length === 0 ? (
+          ) : !dataAvailable ? null : requests.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.emptyText}>Chưa có đơn xin nghỉ phép nào.</Text>
             </View>
@@ -336,12 +421,13 @@ export const LeaveScreen: React.FC<LeaveScreenProps> = ({ onBack }) => {
                           isCancelled && styles.textCancelled,
                         ]}
                       >
-                        {item.status}
+                        {isPending ? "Chờ duyệt" : isApproved ? "Đã duyệt" : isRejected ? "Từ chối" : isCancelled ? "Đã hủy" : item.status}
                       </Text>
                     </View>
                   </View>
 
                   <Text style={styles.requestDays}>Số ngày làm việc: {item.workingDays} ngày</Text>
+                  <Text style={styles.requestReason}>{leaveTypes.find(type => type.code === (item.leaveTypeCode ?? "Annual"))?.label ?? "Nghỉ phép"}</Text>
                   <Text style={styles.requestReason}>Lý do: {item.reason}</Text>
 
                   {item.decisionReason && (
@@ -352,36 +438,79 @@ export const LeaveScreen: React.FC<LeaveScreenProps> = ({ onBack }) => {
                     <Text style={styles.cancelNote}>Lý do hủy: {item.cancellationReason}</Text>
                   )}
 
-                  {/* Chỉ chủ đơn mới được hủy đơn Pending */}
-                  {isPending && (
-                    <View style={styles.actionRow}>
+                  <View style={styles.actionRow}>
+                    <Button title="Xem lịch ngày nghỉ" variant="secondary" onPress={() => setCalendarItem(item)} />
+                    {isPending && (
                       <TouchableOpacity
                         style={[
                           styles.cancelRequestBtn,
                           cancellingId === item.id && styles.disabledBtn,
                         ]}
-                        onPress={() => handleCancelRequest(item)}
-                        disabled={cancellingId === item.id}
+                        accessibilityRole="button"
+                        onPress={() => openCancellation(item)}
+                        disabled={Boolean(cancellingId)}
                       >
                         {cancellingId === item.id ? (
                           <ActivityIndicator size="small" color="#dc2626" />
                         ) : (
-                          <Text style={styles.cancelRequestBtnText}>Hủy đơn Pending</Text>
+                          <Text style={styles.cancelRequestBtnText}>Hủy đơn</Text>
                         )}
                       </TouchableOpacity>
-                    </View>
-                  )}
+                    )}
+                  </View>
                 </View>
               );
             })
           )}
+          <PageControls page={page} totalPages={totalPages} disabled={isLoading || isSubmitting || Boolean(cancellingId)}
+            onChange={next => void loadData(true, next)} />
         </View>
       </ScrollView>
+      <Modal transparent visible={!!cancelItem} animationType="fade" onRequestClose={closeCancellation}>
+        <KeyboardAvoidingView style={styles.dialogOverlay} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+          <ScrollView contentContainerStyle={styles.dialogContainer} keyboardShouldPersistTaps="handled">
+            {cancelItem && <View style={styles.dialog} accessibilityViewIsModal>
+              <Text accessibilityRole="header" style={styles.dialogTitle}>Hủy đơn nghỉ phép</Text>
+              <Text style={styles.requestReason}>{cancelItem.startDate} đến {cancelItem.endDate}</Text>
+              {cancelItem.status === "Pending" ? <>
+                <Text style={styles.inputLabel}>Lý do hủy (không bắt buộc)</Text>
+                <TextInput accessibilityLabel="Lý do hủy" value={cancelReason} onChangeText={setCancelReason}
+                  style={styles.cancelReasonInput} multiline maxLength={500} textAlignVertical="top"
+                  editable={!cancellingId && !loadingCancelItem} />
+              </> : <Text style={styles.requestReason}>Đơn đã được xử lý. Chỉ đơn đang chờ duyệt mới có thể hủy.</Text>}
+              {!!cancelError && <Text accessibilityRole="alert" style={styles.bannerErrorText}>{cancelError}</Text>}
+              {cancelNeedsReload && <Button title="Tải trạng thái đơn" onPress={() => void reloadCancellation(cancelItem)}
+                variant="secondary" loading={loadingCancelItem} />}
+              <View style={styles.dialogActions}>
+                <Button title="Quay lại" variant="secondary" disabled={!!cancellingId || loadingCancelItem}
+                  onPress={closeCancellation} style={styles.dialogButton} />
+                {cancelItem.status === "Pending" && <Button title="Xác nhận hủy" variant="danger"
+                  loading={!!cancellingId} disabled={loadingCancelItem || cancelNeedsReload}
+                  onPress={() => void handleCancelRequest(cancelItem)} style={styles.dialogButton} />}
+              </View>
+            </View>}
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </Modal>
+      {calendarItem && <LeaveRequestCalendar start={calendarItem.startDate} end={calendarItem.endDate}
+        onClose={() => setCalendarItem(undefined)} />}
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
+  dialogOverlay: { flex: 1, backgroundColor: colors.overlay },
+  dialogContainer: { flexGrow: 1, justifyContent: "center", alignItems: "center", padding: spacing.lg },
+  dialog: { width: "100%", maxWidth: 440, borderRadius: 16, gap: 10, padding: spacing.lg, backgroundColor: colors.surface },
+  dialogTitle: { color: colors.textPrimary, fontSize: 20, fontWeight: "700" },
+  cancelReasonInput: { color: colors.textPrimary, minHeight: 90, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.border },
+  dialogActions: { flexDirection: "row", gap: 10, marginTop: 4 },
+  dialogButton: { flex: 1 },
+  leaveTypeChoices: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
+  leaveTypeChoice: { minHeight: 44, paddingHorizontal: 12, justifyContent: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 6 },
+  leaveTypeSelected: { borderColor: colors.primary, backgroundColor: colors.primaryLight },
+  leaveTypeText: { color: colors.textPrimary },
+
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -640,6 +769,7 @@ const styles = StyleSheet.create({
   actionRow: {
     marginTop: spacing.sm,
     alignItems: "flex-end",
+    gap: spacing.sm,
   },
   cancelRequestBtn: {
     borderWidth: 1,

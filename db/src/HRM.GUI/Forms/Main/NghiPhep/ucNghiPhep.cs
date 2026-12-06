@@ -10,14 +10,18 @@ namespace HRM.GUI.Forms.Main.NghiPhep
     {
         private readonly IDonNghiPhepService _donNghiPhepService;
         private readonly UserSessionDTO? _session;
+        private readonly bool? _adminView;
 
         public ucNghiPhep() : this(null) { }
 
-        public ucNghiPhep(UserSessionDTO? session)
+        public ucNghiPhep(UserSessionDTO? session) : this(session, null) { }
+
+        internal ucNghiPhep(UserSessionDTO? session, bool? adminView)
         {
             InitializeComponent();
             Dock = DockStyle.Fill;
             _session = session;
+            _adminView = adminView;
             if (UIHelper.IsDesignTime())
             {
                 _donNghiPhepService = null!;
@@ -30,22 +34,46 @@ namespace HRM.GUI.Forms.Main.NghiPhep
         private async Task LoadView()
         {
             if (_session == null) return;
+            BackColor = HrmTheme.Canvas;
 
-            if (UIHelper.IsAdmin(_session))
+            if (!_donNghiPhepService.SupportsLeaveGrant)
+            {
+                if (_adminView ?? UIHelper.IsAdmin(_session)) await LoadAdminViewAsync();
+                else await LoadEmployeeViewAsync();
+                return;
+            }
+            if (_adminView != false && _session.CanReadTeamLeave && (_adminView == true || !_session.CanReadOwnLeave))
+            {
                 await LoadAdminViewAsync();
-            else
+                return;
+            }
+            if (_adminView != true && _session.CanReadOwnLeave && (_adminView == false || !_session.CanReadTeamLeave))
+            {
                 await LoadEmployeeViewAsync();
+                return;
+            }
+            if (_adminView is not null || !_session.CanReadTeamLeave || !_session.CanReadOwnLeave) return;
+
+            var tabs = new TabControl { Dock = DockStyle.Fill, Font = Font };
+            var teamPage = new TabPage("Quản lý nghỉ phép");
+            teamPage.Controls.Add(new ucNghiPhep(_session, adminView: true));
+            var personalPage = new TabPage("Phép của tôi");
+            personalPage.Controls.Add(new ucNghiPhep(_session, adminView: false));
+            tabs.TabPages.Add(teamPage);
+            tabs.TabPages.Add(personalPage);
+            Controls.Add(tabs);
         }
 
         private async Task LoadAdminViewAsync()
         {
-            var cardBorder = Color.FromArgb(215, 222, 232);
+            var cardBorder = HrmTheme.Line;
+            var canDecide = !_donNghiPhepService.SupportsLeaveGrant || _session?.CanApproveLeave == true;
 
             var lblTitle = new Label
             {
-                Text = "📋 Duyệt & tra cứu nghỉ phép (Quản trị)",
-                Font = new Font("Segoe UI", 15f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(25, 55, 95),
+                Text = "Quản lý nghỉ phép",
+                Font = new Font("Segoe UI", 17f, FontStyle.Bold),
+                ForeColor = HrmTheme.Navy,
                 AutoSize = false,
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft
@@ -63,7 +91,8 @@ namespace HRM.GUI.Forms.Main.NghiPhep
             {
                 Width = 118,
                 Enabled = false,
-                Format = DateTimePickerFormat.Short,
+                Format = DateTimePickerFormat.Custom,
+                CustomFormat = "dd/MM/yyyy",
                 Font = new Font("Segoe UI", 9.25f),
                 Margin = new Padding(0, 4, 12, 0),
                 Value = DateTime.Today.AddMonths(-1)
@@ -73,7 +102,8 @@ namespace HRM.GUI.Forms.Main.NghiPhep
             {
                 Width = 118,
                 Enabled = false,
-                Format = DateTimePickerFormat.Short,
+                Format = DateTimePickerFormat.Custom,
+                CustomFormat = "dd/MM/yyyy",
                 Font = new Font("Segoe UI", 9.25f),
                 Margin = new Padding(0, 4, 12, 0),
                 Value = DateTime.Today
@@ -82,9 +112,11 @@ namespace HRM.GUI.Forms.Main.NghiPhep
             var txtKeyword = new TextBox
             {
                 Width = 280,
+                MaxLength = 150,
+                AccessibleName = "Tìm đơn theo nhân viên",
                 Font = new Font("Segoe UI", 9.25f),
                 Margin = new Padding(0, 4, 12, 0),
-                PlaceholderText = "Tên, mã NV, mã hệ thống..."
+                PlaceholderText = "Tên hoặc mã nhân viên"
             };
 
             chkTheoNgay.CheckedChanged += (_, _) =>
@@ -94,14 +126,15 @@ namespace HRM.GUI.Forms.Main.NghiPhep
 
             var flowFilter = new FlowLayoutPanel
             {
-                Location = new Point(20, 60),
+                Location = new Point(20, 140),
                 Width = Math.Max(400, Width - 40),
                 Height = 96,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 FlowDirection = FlowDirection.LeftToRight,
                 WrapContents = true,
-                AutoScroll = true,
-                Padding = new Padding(0, 0, 0, 4)
+                AutoScroll = false,
+                BackColor = HrmTheme.Surface,
+                Padding = new Padding(10, 6, 10, 4)
             };
             flowFilter.Controls.Add(chkTheoNgay);
             flowFilter.Controls.Add(lblTu);
@@ -113,7 +146,7 @@ namespace HRM.GUI.Forms.Main.NghiPhep
 
             var btnTim = new Button
             {
-                Text = "🔍 Tra cứu",
+                Text = "Tra cứu",
                 Size = new Size(118, 32),
                 Margin = new Padding(0, 2, 8, 0),
                 BackColor = Color.FromArgb(41, 128, 185),
@@ -122,11 +155,11 @@ namespace HRM.GUI.Forms.Main.NghiPhep
                 Cursor = Cursors.Hand,
                 Font = new Font("Segoe UI Semibold", 9.25f, FontStyle.Bold)
             };
-            btnTim.FlatAppearance.BorderSize = 0;
+            HrmTheme.StyleButton(btnTim, primary: true);
 
             var btnReset = new Button
             {
-                Text = "🔄 Xóa lọc",
+                Text = "Xóa bộ lọc",
                 Size = new Size(104, 32),
                 Margin = new Padding(0, 2, 0, 0),
                 BackColor = Color.FromArgb(236, 240, 244),
@@ -135,17 +168,19 @@ namespace HRM.GUI.Forms.Main.NghiPhep
                 Cursor = Cursors.Hand,
                 Font = new Font("Segoe UI Semibold", 9.25f)
             };
-            btnReset.FlatAppearance.BorderSize = 1;
-            btnReset.FlatAppearance.BorderColor = Color.FromArgb(200, 208, 220);
+            HrmTheme.StyleButton(btnReset);
 
             flowFilter.Controls.Add(btnTim);
             flowFilter.Controls.Add(btnReset);
 
             const int adminHeaderH = 52;
-            const int adminFlowTop = 60;
+            const int adminFlowTop = 140;
             const int adminFlowH = 96;
             const int adminGridTop = adminFlowTop + adminFlowH + 8;
             const int adminGridBottomPad = 20;
+            var metrics = HrmTheme.CreateMetrics(["Đơn trong kết quả", "Chờ duyệt", "Đã duyệt", "Từ chối"], out var values);
+            metrics.SetBounds(20, 54, Math.Max(0, Width - 40), 74);
+            metrics.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             var pnlHeader = new Panel
             {
@@ -162,7 +197,7 @@ namespace HRM.GUI.Forms.Main.NghiPhep
                 BackColor = BackColor
             };
             tblHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            tblHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 238f));
+            tblHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, !canDecide ? 0 : _donNghiPhepService.SupportsLeaveGrant ? 362f : 238f));
             tblHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             var flowApprove = new FlowLayoutPanel
@@ -177,10 +212,15 @@ namespace HRM.GUI.Forms.Main.NghiPhep
 
             var dgvAll = UIHelper.CreateChamCongHistoryGrid("dgvDonNghiPhepAdmin");
             dgvAll.Dock = DockStyle.Fill;
+            var adminDetails = CreateDetailsButton(dgvAll);
+            adminDetails.Margin = new Padding(0, 2, 0, 0);
+            flowFilter.Controls.Add(adminDetails);
+            flowFilter.Controls.SetChildIndex(adminDetails, flowFilter.Controls.GetChildIndex(dtpDen) + 1);
+            flowFilter.SetFlowBreak(adminDetails, true);
 
             var btnDuyet = new Button
             {
-                Text = "✔ Duyệt",
+                Text = "Duyệt đơn",
                 Size = new Size(110, 32),
                 Margin = new Padding(0, 0, 8, 0),
                 BackColor = Color.FromArgb(39, 174, 96),
@@ -189,10 +229,10 @@ namespace HRM.GUI.Forms.Main.NghiPhep
                 Enabled = false,
                 Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold)
             };
-            btnDuyet.FlatAppearance.BorderSize = 0;
+            HrmTheme.StyleButton(btnDuyet, primary: true);
             var btnTuChoi = new Button
             {
-                Text = "✖ Từ chối",
+                Text = "Từ chối",
                 Size = new Size(110, 32),
                 Margin = new Padding(0),
                 BackColor = Color.FromArgb(231, 76, 60),
@@ -201,9 +241,12 @@ namespace HRM.GUI.Forms.Main.NghiPhep
                 Enabled = false,
                 Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold)
             };
-            btnTuChoi.FlatAppearance.BorderSize = 0;
-            flowApprove.Controls.Add(btnDuyet);
-            flowApprove.Controls.Add(btnTuChoi);
+            HrmTheme.StyleButton(btnTuChoi);
+            btnTuChoi.ForeColor = Color.Firebrick;
+            btnDuyet.Visible = btnTuChoi.Visible = canDecide;
+            flowApprove.Controls.AddRange([btnDuyet, btnTuChoi]);
+            if (canDecide && _donNghiPhepService.SupportsLeaveGrant)
+                flowApprove.Controls.Add(CreateGrantButton());
             tblHeader.Controls.Add(lblTitle, 0, 0);
             tblHeader.Controls.Add(flowApprove, 1, 0);
             pnlHeader.Controls.Add(tblHeader);
@@ -228,8 +271,8 @@ namespace HRM.GUI.Forms.Main.NghiPhep
                 if (dgvAll.SelectedRows[0].DataBoundItem is not DonNghiPhepDTO dto) return;
                 if (dto.TrangThai == DonNghiPhepTrangThai.ChoDuyet)
                 {
-                    btnDuyet.Enabled = true;
-                    btnTuChoi.Enabled = true;
+                    btnDuyet.Enabled = canDecide;
+                    btnTuChoi.Enabled = canDecide;
                 }
             }
 
@@ -244,8 +287,12 @@ namespace HRM.GUI.Forms.Main.NghiPhep
                 try
                 {
                     var data = await _donNghiPhepService.GetAllTraCuuAsync(kw, tu, den);
-                    dgvAll.DataSource = null;
+                    if (IsDisposed || Disposing) return;
                     dgvAll.DataSource = data;
+                    values[0].Text = data.Count.ToString("N0");
+                    values[1].Text = data.Count(row => row.TrangThai == DonNghiPhepTrangThai.ChoDuyet).ToString("N0");
+                    values[2].Text = data.Count(row => row.TrangThai == DonNghiPhepTrangThai.DaDuyet).ToString("N0");
+                    values[3].Text = data.Count(row => row.TrangThai == DonNghiPhepTrangThai.TuChoi).ToString("N0");
                     UpdateActionButtons();
                 }
                 catch (Exception ex)
@@ -267,11 +314,19 @@ namespace HRM.GUI.Forms.Main.NghiPhep
                 if (dgvAll.SelectedRows.Count == 0 || dgvAll.SelectedRows[0].DataBoundItem is not DonNghiPhepDTO dto)
                     return;
                 if (dto.TrangThai != DonNghiPhepTrangThai.ChoDuyet) return;
+                if (_donNghiPhepService.SupportsLeaveGrant)
+                {
+                    using var dialog = new frmChiTietDonNghiPhep(dto,
+                        reason => _donNghiPhepService.ApproveAsync(dto, _session!.MaNhanVien, reason));
+                    dialog.ShowDialog(FindForm());
+                    if (dialog.Approved) await ReloadAsync();
+                    return;
+                }
                 if (MessageBox.Show($"Duyệt đơn nghỉ của {dto.TenNhanVien ?? "NV"}?", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                     return;
                 try
                 {
-                    await _donNghiPhepService.ApproveAsync(dto.MaDonPhep, _session!.MaNhanVien);
+                    await _donNghiPhepService.ApproveAsync(dto, _session!.MaNhanVien);
                     MessageBox.Show("Đã duyệt đơn.", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     await ReloadAsync();
                 }
@@ -290,7 +345,7 @@ namespace HRM.GUI.Forms.Main.NghiPhep
                 if (string.IsNullOrWhiteSpace(ld)) return;
                 try
                 {
-                    await _donNghiPhepService.RejectAsync(dto.MaDonPhep, _session!.MaNhanVien, ld);
+                    await _donNghiPhepService.RejectAsync(dto, _session!.MaNhanVien, ld);
                     MessageBox.Show("Đã từ chối đơn.", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     await ReloadAsync();
                 }
@@ -304,6 +359,7 @@ namespace HRM.GUI.Forms.Main.NghiPhep
             pnlGridOuter.Controls.Add(pnlGridInner);
 
             Controls.Add(pnlHeader);
+            Controls.Add(metrics);
             Controls.Add(flowFilter);
             Controls.Add(pnlGridOuter);
 
@@ -312,20 +368,20 @@ namespace HRM.GUI.Forms.Main.NghiPhep
 
         private async Task LoadEmployeeViewAsync()
         {
-            var cardBorder = Color.FromArgb(215, 222, 232);
+            var cardBorder = HrmTheme.Line;
 
             var lblTitle = new Label
             {
-                Text = "📋 Quản lý nghỉ phép",
+                Text = "Nghỉ phép của tôi",
                 Font = new Font("Segoe UI", 15f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(25, 55, 95),
+                ForeColor = HrmTheme.Navy,
                 AutoSize = true,
                 Location = new Point(20, 12)
             };
 
             var btnTaoDon = new Button
             {
-                Text = "➕ Tạo đơn nghỉ",
+                Text = "Tạo đơn nghỉ",
                 Size = new Size(140, 34),
                 Location = new Point(20, 46),
                 BackColor = Color.FromArgb(41, 128, 185),
@@ -334,11 +390,11 @@ namespace HRM.GUI.Forms.Main.NghiPhep
                 Cursor = Cursors.Hand,
                 Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold)
             };
-            btnTaoDon.FlatAppearance.BorderSize = 0;
+            HrmTheme.StyleButton(btnTaoDon, primary: true);
 
             var btnHuyDon = new Button
             {
-                Text = "✖ Hủy đơn (chờ duyệt)",
+                Text = "Hủy đơn (chờ duyệt)",
                 Size = new Size(180, 34),
                 Location = new Point(168, 46),
                 BackColor = Color.FromArgb(149, 165, 166),
@@ -347,9 +403,14 @@ namespace HRM.GUI.Forms.Main.NghiPhep
                 Cursor = Cursors.Hand,
                 Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold)
             };
-            btnHuyDon.FlatAppearance.BorderSize = 0;
+            HrmTheme.StyleButton(btnHuyDon);
+            if (_donNghiPhepService.SupportsLeaveGrant)
+            {
+                btnTaoDon.Visible = _session?.CanCreateOwnLeave == true;
+                btnHuyDon.Visible = _session?.CanCancelOwnLeave == true;
+            }
 
-            const int myGridTop = 92;
+            var myGridTop = _donNghiPhepService.SupportsLeaveGrant ? 218 : 92;
             var pnlMineOuter = new Panel
             {
                 Location = new Point(20, myGridTop),
@@ -362,7 +423,10 @@ namespace HRM.GUI.Forms.Main.NghiPhep
             var dgvMine = UIHelper.CreateChamCongHistoryGrid("dgvDonCuaToi");
             dgvMine.Dock = DockStyle.Fill;
 
-            dgvMine.DataBindingComplete += (_, _) => UIHelper.ApplyDonNghiPhepGridColumns(dgvMine);
+            dgvMine.DataBindingComplete += (_, _) => UIHelper.ApplyDonNghiPhepGridColumns(dgvMine, personal: true);
+            var details = CreateDetailsButton(dgvMine);
+            details.Location = new Point(356, 46);
+            details.Height = btnTaoDon.Height;
 
             pnlMineInner.Controls.Add(dgvMine);
             pnlMineOuter.Controls.Add(pnlMineInner);
@@ -447,7 +511,7 @@ namespace HRM.GUI.Forms.Main.NghiPhep
                 if (lyDo == null) return;
                 try
                 {
-                    await _donNghiPhepService.CancelAsync(dto.MaDonPhep, _session!.MaNhanVien, lyDo);
+                    await _donNghiPhepService.CancelAsync(dto, _session!.MaNhanVien, lyDo);
                     MessageBox.Show("Đã hủy đơn.", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     await ReloadMineAsync();
                 }
@@ -460,9 +524,105 @@ namespace HRM.GUI.Forms.Main.NghiPhep
             Controls.Add(lblTitle);
             Controls.Add(btnTaoDon);
             Controls.Add(btnHuyDon);
+            Controls.Add(details);
             Controls.Add(pnlMineOuter);
 
-            await ReloadMineAsync();
+            if (_donNghiPhepService.SupportsLeaveGrant)
+                await Task.WhenAll(LoadOwnBalanceAsync(), ReloadMineAsync());
+            else
+                await ReloadMineAsync();
+        }
+
+        private async Task LoadOwnBalanceAsync()
+        {
+            var year = DateTime.UtcNow.AddHours(7).Year;
+            var heading = new Label
+            {
+                Text = $"Quỹ phép năm {year}", AutoSize = true, Location = new Point(20, 94),
+                Font = new Font("Segoe UI Semibold", 10f), ForeColor = HrmTheme.Navy
+            };
+            var status = new Label
+            {
+                AccessibleName = "Trạng thái quỹ phép", Location = new Point(20, 198),
+                Size = new Size(Math.Max(0, Width - 40), 18), AutoEllipsis = true,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, ForeColor = HrmTheme.Muted
+            };
+            var refresh = new Button
+            {
+                Text = "Tải lại quỹ", AccessibleName = "Tải lại quỹ phép",
+                Size = new Size(106, 28), Location = new Point(Width - 126, 86),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
+            };
+            HrmTheme.StyleButton(refresh);
+            var metrics = HrmTheme.CreateMetrics(["Được cấp (ngày)", "Đã dùng (ngày)", "Còn lại (ngày)"], out var values);
+            metrics.SetBounds(20, 119, Math.Max(0, Width - 40), 74);
+            metrics.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            Controls.AddRange([heading, refresh, metrics, status]);
+
+            async Task RefreshAsync()
+            {
+                refresh.Enabled = false;
+                status.Text = "Đang tải quỹ phép…";
+                foreach (var value in values) value.Text = "—";
+                try
+                {
+                    var balance = await _donNghiPhepService.GetOwnLeaveBalanceAsync(year);
+                    if (IsDisposed) return;
+                    status.Text = balance is null ? "Chưa được cấp quỹ cho năm này. Liên hệ HR để kiểm tra." : "";
+                    if (balance is null) return;
+                    values[0].Text = balance.TongSoNgayPhep.ToString("0.##");
+                    values[1].Text = balance.SoNgayDaSuDung.ToString("0.##");
+                    values[2].Text = balance.SoNgayConLai.ToString("0.##");
+                }
+                catch (Exception)
+                {
+                    if (!IsDisposed) status.Text = "Không tải được quỹ phép. Chọn Tải lại quỹ để thử lại.";
+                }
+                finally
+                {
+                    if (!IsDisposed) refresh.Enabled = true;
+                }
+            }
+
+            refresh.Click += async (_, _) => await RefreshAsync();
+            await RefreshAsync();
+        }
+
+        private Button CreateDetailsButton(DataGridView grid)
+        {
+            var button = new Button { Text = "Chi tiết đơn", Size = new Size(106, 32), Enabled = false };
+            HrmTheme.StyleButton(button);
+            void ShowDetails(DonNghiPhepDTO leave)
+            {
+                using var dialog = new frmChiTietDonNghiPhep(leave, calendar:
+                    _donNghiPhepService.SupportsLeaveGrant ? _donNghiPhepService.GetLeaveCalendarAsync : null);
+                dialog.ShowDialog(FindForm());
+            }
+            grid.SelectionChanged += (_, _) => button.Enabled =
+                grid.SelectedRows.Count > 0 && grid.SelectedRows[0].DataBoundItem is DonNghiPhepDTO;
+            button.Click += (_, _) =>
+            {
+                if (grid.SelectedRows.Count > 0 && grid.SelectedRows[0].DataBoundItem is DonNghiPhepDTO leave)
+                    ShowDetails(leave);
+            };
+            grid.CellDoubleClick += (_, args) =>
+            {
+                if (args.RowIndex >= 0 && grid.Rows[args.RowIndex].DataBoundItem is DonNghiPhepDTO leave)
+                    ShowDetails(leave);
+            };
+            return button;
+        }
+
+        private Button CreateGrantButton()
+        {
+            var grant = new Button { Text = "Quỹ phép năm", Size = new Size(112, 32), Margin = new Padding(8, 0, 0, 0) };
+            HrmTheme.StyleButton(grant);
+            grant.Click += (_, _) =>
+            {
+                using var dialog = new frmCapQuyPhep(_donNghiPhepService);
+                dialog.ShowDialog(FindForm());
+            };
+            return grant;
         }
     }
 }

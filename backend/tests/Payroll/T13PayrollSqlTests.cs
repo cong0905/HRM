@@ -82,6 +82,28 @@ public sealed partial class FoundationSqlTests
         await using var db=sql.CreateContext();var rows=await db.SalaryHistoryEntries.OrderBy(x=>x.EffectiveFrom).ToListAsync();Assert.Equal(2,rows.Count);Assert.Equal(new DateOnly(2026,6,14),rows[0].EffectiveTo);Assert.Null(rows[1].EffectiveTo);
     }
     [Fact]
+    public async Task PayrollSql_EmployeeDirectory_ShowsOnlyEffectiveRateToPayrollReaders()
+    {
+        await using var scenario = await T13StartAsync();
+        var harness = scenario.Seed.Harness;
+        var employeeId = scenario.Seed.Profile.Id;
+        await T13SalaryAsync(scenario, "13200000");
+        await T13SalaryAsync(scenario, "0", new DateOnly(2026, 5, 11));
+        var before = DateTimeOffset.Parse("2026-05-10T16:59:00Z");
+        harness.Clock.Advance(before - harness.Clock.GetUtcNow());
+        using var payroll = await BearerClientAsync(harness, scenario.Calculator);
+        using var hr = await BearerClientAsync(harness, scenario.Seed.Hr);
+
+        var beforeMidnight = await payroll.GetFromJsonAsync<PagedResult<EmployeeProfileResponse>>("/api/v1/employees", LeaveJsonOptions);
+        Assert.Equal(13200000m, beforeMidnight!.Items.Single(employee => employee.Id == employeeId).CurrentMonthlyBase);
+        harness.Clock.Advance(TimeSpan.FromMinutes(2));
+        var afterMidnight = await payroll.GetFromJsonAsync<PagedResult<EmployeeProfileResponse>>("/api/v1/employees", LeaveJsonOptions);
+        Assert.Equal(0m, afterMidnight!.Items.Single(employee => employee.Id == employeeId).CurrentMonthlyBase);
+        var hrList = await hr.GetFromJsonAsync<PagedResult<EmployeeProfileResponse>>("/api/v1/employees", LeaveJsonOptions);
+        Assert.Null(hrList!.Items.Single(employee => employee.Id == employeeId).CurrentMonthlyBase);
+    }
+
+    [Fact]
     public async Task PayrollSql_PermissionBoundary_HrAdminEmployeeCannotReadOrWriteSalary()
     {
         await using var s=await T13StartAsync();var h=s.Seed.Harness;

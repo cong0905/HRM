@@ -18,7 +18,8 @@ public sealed class LeaveNotFoundException(string code, string message = "Leave 
 public sealed record CreateLeaveRequest(
     [Required] DateOnly StartDate,
     [Required] DateOnly EndDate,
-    [Required, StringLength(500)] string Reason);
+    [Required, StringLength(500)] string Reason,
+    [StringLength(20)] string? LeaveTypeCode = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ApproveLeaveRequest(
@@ -56,7 +57,8 @@ public sealed record LeaveRecordResponse(
     string? DecisionReason = null,
     DateTimeOffset? DecidedAtUtc = null,
     DateTimeOffset? CancelledAtUtc = null,
-    string? CancellationReason = null);
+    string? CancellationReason = null,
+    string LeaveTypeCode = "Annual");
 
 public sealed record LeaveBalanceResponse(
     Guid Id,
@@ -87,7 +89,8 @@ public interface ILeaveService
     Task<LeaveRecordResponse> GetRequestByIdAsync(Guid id, CancellationToken token);
     Task<PagedResult<LeaveRecordResponse>> GetOwnRequestsAsync(int page, int pageSize, CancellationToken token);
     Task<PagedResult<LeaveRecordResponse>> GetEmployeeRequestsAsync(Guid employeeId, int page, int pageSize, CancellationToken token);
-    Task<PagedResult<LeaveRecordResponse>> ListRequestsAsync(Guid? employeeId, int? year, string? status, int page, int pageSize, CancellationToken token);
+    Task<PagedResult<LeaveRecordResponse>> ListRequestsAsync(Guid? employeeId, int? year, string? status,
+        DateOnly? from, DateOnly? to, string? keyword, int page, int pageSize, CancellationToken token);
     Task ApproveRequestAsync(Guid id, ApproveLeaveRequest request, string? idempotencyKey, CancellationToken token);
     Task RejectRequestAsync(Guid id, RejectLeaveRequest request, string? idempotencyKey, CancellationToken token);
     Task CancelRequestAsync(Guid id, CancelLeaveRequest request, string? idempotencyKey, CancellationToken token);

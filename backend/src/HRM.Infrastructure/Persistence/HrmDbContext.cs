@@ -15,7 +15,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace HRM.Next.Infrastructure.Persistence;
 
-public sealed class HrmDbContext(DbContextOptions<HrmDbContext> options) : IdentityDbContext<HrmUser, IdentityRole<Guid>, Guid>(options)
+public sealed partial class HrmDbContext(DbContextOptions<HrmDbContext> options) : IdentityDbContext<HrmUser, IdentityRole<Guid>, Guid>(options)
 {
     public DbSet<AttendanceSummary> AttendanceSummaries => Set<AttendanceSummary>();
     public DbSet<AttendanceEvent> AttendanceEvents => Set<AttendanceEvent>();
@@ -145,6 +145,7 @@ SELECT [Value] FROM @issued;";
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        ConfigureRecruitmentAndPerformance(modelBuilder);
         var attendance = modelBuilder.Entity<AttendanceSummary>();
         attendance.ToTable("AttendanceSummaries", "attendance");
         attendance.HasKey(x => x.Id);
@@ -237,6 +238,12 @@ SELECT [Value] FROM @issued;";
         department.Property(x => x.Name).HasMaxLength(100).IsRequired();
         department.Property(x => x.CreatedAtUtc).HasColumnType("datetimeoffset(7)");
         department.HasIndex(x => new { x.Name, x.Id });
+        department.HasIndex(x => x.DesktopId).IsUnique().HasFilter("[DesktopId] IS NOT NULL");
+        department.Property(x => x.Description).HasMaxLength(1000);
+        department.Property(x => x.Location).HasMaxLength(250);
+        department.Property(x => x.Status).HasMaxLength(30);
+        department.Property(x => x.Budget).HasPrecision(18, 2);
+        department.HasOne<EmployeeProfile>().WithMany().HasForeignKey(x => x.ManagerId).OnDelete(DeleteBehavior.Restrict);
         department.Property(x => x.Name).IsConcurrencyToken();
         var position = modelBuilder.Entity<Position>();
         position.ToTable("Positions", "personnel");
@@ -252,7 +259,7 @@ SELECT [Value] FROM @issued;";
         counter.Property(x => x.Year).ValueGeneratedNever();
 
         var employee = modelBuilder.Entity<EmployeeProfile>();
-        employee.ToTable("EmployeeProfiles", "personnel");
+        employee.ToTable("EmployeeProfiles", "personnel", table => table.UseSqlOutputClause(false));
         employee.HasKey(x => x.Id);
         employee.Property(x => x.Id).ValueGeneratedNever();
         employee.Property(x => x.EmployeeCode).HasMaxLength(20).IsRequired();
@@ -320,7 +327,9 @@ SELECT [Value] FROM @issued;";
         hrScope.HasIndex(x => x.EmployeeId);
 
         var leave = modelBuilder.Entity<LeaveRecord>();
-        leave.ToTable("LeaveRecords", "personnel");
+        leave.ToTable("LeaveRecords", "personnel", t => t.HasCheckConstraint("CK_LeaveRecords_Type",
+            "[LeaveTypeCode] IN ('Annual','Sick','Unpaid','Personal','Maternity')"));
+        leave.Property(x => x.LeaveTypeCode).HasMaxLength(20).HasDefaultValue("Annual");
         leave.HasKey(x => x.Id);
         leave.Property(x => x.Id).ValueGeneratedNever();
         leave.Property(x => x.WorkingDays).HasColumnType("decimal(18,2)").HasDefaultValue(0m);
@@ -381,7 +390,7 @@ SELECT [Value] FROM @issued;";
         leaveIdemp.HasOne<HrmUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
 
         var salary = modelBuilder.Entity<SalaryHistoryEntry>();
-        salary.ToTable("SalaryHistory", "payroll", t=>{t.HasCheckConstraint("CK_Salary_Positive","[MonthlyBase]>0");t.HasCheckConstraint("CK_Salary_Range","[EffectiveTo] IS NULL OR [EffectiveTo]>=[EffectiveFrom]");});
+        salary.ToTable("SalaryHistory", "payroll", t=>{t.HasCheckConstraint("CK_Salary_NonNegative","[MonthlyBase]>=0");t.HasCheckConstraint("CK_Salary_Range","[EffectiveTo] IS NULL OR [EffectiveTo]>=[EffectiveFrom]");});
         salary.HasKey(x=>x.Id);salary.Property(x=>x.Id).ValueGeneratedNever();salary.Property(x=>x.MonthlyBase).HasColumnType("decimal(20,2)");salary.Property(x=>x.Reason).HasMaxLength(500);salary.Property(x=>x.CreatedAtUtc).HasColumnType("datetimeoffset(7)");salary.Property(x=>x.RowVersion).IsRowVersion();salary.HasIndex(x=>new{x.EmployeeId,x.EffectiveFrom}).IsUnique();salary.HasIndex(x=>x.EmployeeId).IsUnique().HasFilter("[EffectiveTo] IS NULL");
         salary.HasOne<EmployeeProfile>().WithMany().HasForeignKey(x=>x.EmployeeId).OnDelete(DeleteBehavior.Restrict);salary.HasOne<HrmUser>().WithMany().HasForeignKey(x=>x.CreatedBy).OnDelete(DeleteBehavior.Restrict);
         var manual=modelBuilder.Entity<PayrollManualAdjustment>();

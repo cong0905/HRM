@@ -7,7 +7,9 @@ public static class HrmPolicies
     public const string DepartmentsRead = "Departments.Read";
     public const string DepartmentsManage = "Departments.Manage";
     public const string AttendanceReadAll = "Attendance.ReadAll";
+    public const string AttendanceReadOwn = "Attendance.ReadOwn";
     public const string AttendanceManage = "Attendance.Manage";
+    public const string AttendanceNetworksManage = "Attendance.NetworksManage";
     public const string EmployeesRead = "Employees.Read";
     public const string EmployeesManage = "Employees.Manage";
     public const string LeavesApprove = "Leaves.Approve";
@@ -22,5 +24,7 @@ public static class HrmPolicies
     public const string AccountsAssignRoles = "Accounts.AssignRoles";
     public const string HrScopeManage = "HrScopeManage";
     public const string AuditRead = "Audit.Read";
+    public const string RecruitmentManage = "Recruitment.Manage";
+    public const string PerformanceManage = "Performance.Manage";
 }
 

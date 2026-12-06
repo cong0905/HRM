@@ -21,75 +21,18 @@ namespace HRM.GUI.Forms.Main.PhongVan
 
         private async Task LoadPhongVanView()
         {
-            var lblTitle = new Label
-            {
-                Text = "🎤 Danh sách phỏng vấn",
-                Font = new Font("Segoe UI", 16, FontStyle.Bold),
-                ForeColor = Color.FromArgb(30, 60, 120),
-                AutoSize = true,
-                Location = new Point(20, 15)
-            };
-
-            var txtSearch = new TextBox
-            {
-                Location = new Point(20, 60),
-                Size = new Size(300, 25),
-                Font = new Font("Segoe UI", 10),
-                PlaceholderText = "Nhập mã, ứng viên, địa điểm..."
-            };
-
-            var btnSearch = new Button
-            {
-                Text = "🔍 Tìm kiếm",
-                Location = new Point(330, 59),
-                Size = new Size(100, 28),
-                BackColor = Color.FromArgb(41, 128, 185),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand
-            };
-            btnSearch.FlatAppearance.BorderSize = 0;
-
-            var btnAdd = new Button
-            {
-                Text = "➕ Thêm mới",
-                Location = new Point(440, 59),
-                Size = new Size(100, 28),
-                BackColor = Color.FromArgb(46, 204, 113),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand,
-                Visible = UIHelper.IsHROrAdmin(_session)
-            };
-            btnAdd.FlatAppearance.BorderSize = 0;
-
-            bool isManager = UIHelper.IsHROrAdmin(_session);
-
-            var btnEdit = new Button
-            {
-                Text = "✏️ Sửa",
-                Location = new Point(550, 59),
-                Size = new Size(80, 28),
-                BackColor = Color.FromArgb(241, 196, 15),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand,
-                Visible = isManager
-            };
-            btnEdit.FlatAppearance.BorderSize = 0;
-
-            var btnDelete = new Button
-            {
-                Text = "🗑️ Xóa",
-                Location = new Point(640, 59),
-                Size = new Size(80, 28),
-                BackColor = Color.FromArgb(231, 76, 60),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand,
-                Visible = isManager
-            };
-            btnDelete.FlatAppearance.BorderSize = 0;
+            BackColor = HrmTheme.Canvas;
+            var lblTitle = UIHelper.CreateModuleTitleLabel("Lịch phỏng vấn", new Point(20, 14));
+            var txtSearch = new TextBox { Width = 315, Font = new Font("Segoe UI", 10),
+                PlaceholderText = "Mã, ứng viên hoặc địa điểm", AccessibleName = "Tìm kiếm",
+                Margin = new Padding(0, 5, 8, 0) };
+            var btnSearch = HrmTheme.RegisterAction("Tìm kiếm", 94);
+            var isManager = UIHelper.IsHROrAdmin(_session);
+            var btnAdd = HrmTheme.RegisterAction("Thêm lịch", 119, primary: true, visible: isManager);
+            var btnEdit = HrmTheme.RegisterAction("Chỉnh sửa", 87, visible: isManager);
+            var btnDelete = HrmTheme.RegisterAction("Xóa", 61, visible: isManager);
+            btnDelete.ForeColor = Color.Firebrick;
+            var toolbar = HrmTheme.CreateRegisterToolbar(this, [txtSearch, btnSearch], [btnAdd, btnEdit, btnDelete]);
 
             // FILTER PANEL
             var radChoXuLy = new RadioButton { Text = "Cần xử lý", Checked = true, Location = new Point(0, 5), AutoSize = true, Cursor = Cursors.Hand, Font = new Font("Segoe UI", 9, FontStyle.Bold), ForeColor = Color.FromArgb(192, 57, 43) };
@@ -100,8 +43,8 @@ namespace HRM.GUI.Forms.Main.PhongVan
             pnlFilter.Controls.AddRange(new Control[] { radChoXuLy, radLichSu, radTatCa });
 
             var dgv = UIHelper.CreateStyledDataGridView("dgvPhongVan");
-            dgv.Location = new Point(20, 100);
-            dgv.Size = new Size(this.Width - 40, this.Height - 170);
+            dgv.Location = new Point(20, 153);
+            dgv.Size = new Size(Math.Max(0, Width - 40), Math.Max(0, Height - (isManager ? 223 : 173)));
             dgv.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
 
             // QUICK ACTION PANEL
@@ -303,7 +246,7 @@ namespace HRM.GUI.Forms.Main.PhongVan
             // Helper function for quick actions
             async Task HandleQuickAction(string kq, string trangThai)
             {
-                if (dgv.CurrentRow == null) return;
+                if (!isManager || dgv.CurrentRow == null) return;
                 int maPv = Convert.ToInt32(dgv.CurrentRow.Cells["MaPhongVan"].Value);
                 try
                 {
@@ -327,15 +270,7 @@ namespace HRM.GUI.Forms.Main.PhongVan
             btnFail.Click += async (s, e) => await HandleQuickAction("Không đạt", "Đã phỏng vấn");
             btnCancel.Click += async (s, e) => await HandleQuickAction("Chờ kết quả", "Đã hủy");
 
-            this.Controls.Add(pnlQuickAction);
-            this.Controls.Add(pnlFilter);
-            this.Controls.Add(lblTitle);
-            this.Controls.Add(txtSearch);
-            this.Controls.Add(btnSearch);
-            this.Controls.Add(btnAdd);
-            this.Controls.Add(btnEdit);
-            this.Controls.Add(btnDelete);
-            this.Controls.Add(dgv);
+            Controls.AddRange([lblTitle, toolbar, pnlFilter, pnlQuickAction, dgv]);
 
             try
             {

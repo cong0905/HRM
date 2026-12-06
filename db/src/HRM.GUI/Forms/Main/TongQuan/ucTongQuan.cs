@@ -1,6 +1,7 @@
 using HRM.BLL.Interfaces;
 using HRM.Common.DTOs;
 using HRM.GUI.Helpers;
+using HRM.GUI.Integration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HRM.GUI.Forms.Main.TongQuan
@@ -15,27 +16,16 @@ namespace HRM.GUI.Forms.Main.TongQuan
 
         // --- Khai báo các biến lưu trữ dữ liệu thống kê ---
         private DashboardSummaryDTO? _summary;          // Dữ liệu tổng hợp (4 thẻ trên cùng)
-        private List<PhongBanThongKeDTO>? _phongBanData; // Dữ liệu nhân viên theo phòng ban (Biểu đồ tròn)
+        private List<PhongBanThongKeDTO>? _phongBanData;
         private List<TangTruongNhanSuDTO>? _tangTruongData; // Dữ liệu tăng trưởng (Biểu đồ đường)
         private List<HoatDongGanDayDTO>? _hoatDongData;  // Danh sách các hoạt động mới nhất
         private List<ThongBaoDashboardDTO>? _thongBaoData; // Các thông báo hệ thống
+        private List<DonNghiPhepDTO>? _pendingLeave;
 
         // Container chính chứa toàn bộ các thành phần (Dạng cuộn dọc)
-        private FlowLayoutPanel _mainContainer = null!;
+        private Panel _mainContainer = null!;
         private bool _dashboardBuilt;
-
-        // Bảng màu cho biểu đồ (Sử dụng mã màu hiện đại)
-        private static readonly Color[] ChartColors = new[]
-        {
-            Color.FromArgb(41, 128, 185),   // Xanh dương đậm
-            Color.FromArgb(46, 204, 113),   // Xanh lá
-            Color.FromArgb(243, 156, 18),   // Cam
-            Color.FromArgb(155, 89, 182),   // Tím
-            Color.FromArgb(231, 76, 60),    // Đỏ
-            Color.FromArgb(52, 152, 219),   // Xanh dương nhạt
-            Color.FromArgb(26, 188, 156),   // Xanh ngọc
-            Color.FromArgb(241, 196, 15),   // Vàng
-        };
+        private bool _layingOutDashboard;
 
         public ucTongQuan() : this(null) { }
 
@@ -43,7 +33,7 @@ namespace HRM.GUI.Forms.Main.TongQuan
         {
             InitializeComponent();
             Dock = DockStyle.Fill;
-            BackColor = Color.FromArgb(240, 243, 247); // Màu nền xám nhạt hiện đại
+            BackColor = HrmTheme.Canvas;
             _session = session;
 
             // Nếu đang ở chế độ Design của Visual Studio thì không chạy logic lấy dữ liệu (tránh lỗi)
@@ -72,14 +62,26 @@ namespace HRM.GUI.Forms.Main.TongQuan
                 using var scope = Program.ServiceProvider.CreateScope();
                 var svc = scope.ServiceProvider.GetRequiredService<IDashboardService>();
                 
-                _summary = await svc.GetSummaryAsync();
-                _phongBanData = await svc.GetNhanVienTheoPhongBanAsync();
-                _tangTruongData = await svc.GetTangTruongNhanSuAsync(6); // Lấy 6 tháng gần nhất
+                var api = scope.ServiceProvider.GetRequiredService<HrmApiSession>();
+                if (api.Enabled)
+                    (_summary, _phongBanData, _tangTruongData) = await ApiWorkforceDashboard.LoadAsync(api);
+                else
+                {
+                    _summary = await svc.GetSummaryAsync();
+                    _phongBanData = await svc.GetNhanVienTheoPhongBanAsync();
+                    _tangTruongData = await svc.GetTangTruongNhanSuAsync(6);
+                }
                 _hoatDongData = await svc.GetHoatDongGanDayAsync(5);    // Lấy 5 hoạt động mới nhất
                 _thongBaoData = await svc.GetThongBaoAsync();
+                if (UIHelper.IsAdmin(_session))
+                {
+                    try { _pendingLeave = await scope.ServiceProvider.GetRequiredService<IDonNghiPhepService>().GetPendingAsync(); }
+                    catch (Exception error) { System.Diagnostics.Trace.WriteLine(error.Message); }
+                }
             }
             catch (Exception ex)
             {
+                if (IsDisposed || Disposing) return;
                 Controls.Clear();
                 Controls.Add(new Label
                 {
@@ -91,54 +93,34 @@ namespace HRM.GUI.Forms.Main.TongQuan
                 return;
             }
 
+            if (IsDisposed || Disposing) return;
             Controls.Clear();
 
             // Khởi tạo container chính dạng FlowLayoutPanel (cuộn dọc tự động)
-            _mainContainer = new FlowLayoutPanel
+            _mainContainer = new Panel
             {
+                Name = "dashboardScroll",
                 Dock = DockStyle.Fill,
                 AutoScroll = true,
-                FlowDirection = FlowDirection.TopDown,
-                WrapContents = false,
-                Padding = new Padding(15, 15, 15, 30)
+                Padding = new Padding(20, 18, 20, 24)
             };
             Controls.Add(_mainContainer);
             _mainContainer.Resize += (_, _) => ApplyDashboardWidths();
 
-            // 1. Thêm TIÊU ĐỀ
-            var lblTitle = new Label
-            {
-                Text = "Tổng quan hệ thống",
-                Font = new Font("Segoe UI", 16, FontStyle.Bold),
-                ForeColor = Color.FromArgb(25, 55, 95),
-                AutoSize = true,
-                Margin = new Padding(5, 5, 5, 20)
-            };
-            _mainContainer.Controls.Add(lblTitle);
+            _mainContainer.Controls.Add(CreateWelcomePanel());
 
             // 2. Thêm HÀNG THỐNG KÊ NHANH (4 Card)
             _mainContainer.Controls.Add(CreateSummaryCards());
 
             // 3. Thêm HÀNG BIỂU ĐỒ (Tròn & Đường)
             _mainContainer.Controls.Add(CreateChartsRow());
+            _mainContainer.Controls.Add(CreateOperationsRow());
 
             // 4. Thêm HÀNG DƯỚI CÙNG (Hoạt động, Lịch, Thông báo)
             _mainContainer.Controls.Add(CreateBottomRow());
 
-            // 5. Thêm FOOTER
-            var lblFooter = new Label
-            {
-                Text = $"© {DateTime.Now.Year} HRM System. All rights reserved.",
-                Font = new Font("Segoe UI", 8),
-                ForeColor = Color.FromArgb(140, 150, 160),
-                AutoSize = true,
-                Margin = new Padding(5, 20, 5, 0)
-            };
-            _mainContainer.Controls.Add(lblFooter);
-
             _dashboardBuilt = true;
             ApplyDashboardWidths();
-            BeginInvoke(ApplyDashboardWidths);
         }
 
         private int GetDashboardContentWidth()
@@ -149,19 +131,128 @@ namespace HRM.GUI.Forms.Main.TongQuan
                 w = parent.ClientSize.Width;
             if (w < 200)
                 w = 900;
-            return Math.Max(300, w - pad.Horizontal - 10);
+            return Math.Max(300, w - pad.Horizontal - SystemInformation.VerticalScrollBarWidth - 3);
         }
 
         private void ApplyDashboardWidths()
         {
-            if (_mainContainer == null || _mainContainer.IsDisposed || !_dashboardBuilt)
+            if (_mainContainer == null || _mainContainer.IsDisposed || !_dashboardBuilt || _layingOutDashboard)
                 return;
 
+            _layingOutDashboard = true;
             var rowWidth = GetDashboardContentWidth();
+            var scrollY = -_mainContainer.AutoScrollPosition.Y;
+            _mainContainer.AutoScrollPosition = Point.Empty;
             _mainContainer.SuspendLayout();
+            _mainContainer.AutoScroll = false;
+            var y = _mainContainer.Padding.Top;
             foreach (Control c in _mainContainer.Controls)
+            {
                 c.Width = rowWidth;
+                y += c.Margin.Top;
+                c.Location = new Point(_mainContainer.Padding.Left, y);
+                y += c.Height + c.Margin.Bottom;
+            }
+            _mainContainer.AutoScrollMinSize = new Size(0, y + _mainContainer.Padding.Bottom);
+            _mainContainer.AutoScroll = true;
             _mainContainer.ResumeLayout(true);
+            _mainContainer.AutoScrollPosition = new Point(0, scrollY);
+            _layingOutDashboard = false;
+        }
+
+        private Panel CreateWelcomePanel()
+        {
+            var banner = CreateRoundedPanel();
+            banner.Margin = new Padding(0, 0, 0, 16);
+            var title = new Label
+            {
+                Text = _session is null ? "Tổng quan hệ thống" : $"Xin chào, {_session.HoTen}",
+                AccessibleName = "Tổng quan hệ thống", AutoEllipsis = true,
+                Font = new Font("Segoe UI", 21, FontStyle.Bold), ForeColor = HrmTheme.Navy,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            var today = DateTime.UtcNow.AddHours(7).ToString("dddd, dd/MM/yyyy", System.Globalization.CultureInfo.GetCultureInfo("vi-VN"));
+            var date = new Label { Text = today, ForeColor = HrmTheme.Blue, Font = new Font("Segoe UI", 10, FontStyle.Bold) };
+            var actions = new FlowLayoutPanel { WrapContents = true, FlowDirection = FlowDirection.LeftToRight };
+            var actionsLabel = new Label { Text = "Truy cập nhanh", ForeColor = HrmTheme.Muted,
+                Font = new Font("Segoe UI", 9, FontStyle.Bold) };
+
+            void Action(string text, string glyph, int width, Action onClick, bool primary = false)
+            {
+                var button = new Button { Text = text, AccessibleName = text, Size = new Size(width, 33),
+                    Image = HrmTheme.Icon(glyph, primary ? Color.White : HrmTheme.Blue), TextImageRelation = TextImageRelation.ImageBeforeText,
+                    Margin = new Padding(0, 0, 8, 7), Padding = new Padding(2, 0, 2, 0) };
+                HrmTheme.StyleButton(button, primary);
+                HrmTheme.Round(button, 8);
+                button.Click += (_, _) => onClick();
+                actions.Controls.Add(button);
+            }
+
+            if (_session is not null)
+            {
+                bool isAdmin = UIHelper.IsAdmin(_session);
+                if (isAdmin)
+                    Action("Thêm nhân viên", "\uE716", 135, () =>
+                    {
+                        using var form = Program.ServiceProvider.GetRequiredService<frmThemNhanVien>();
+                        if (form.ShowDialog(FindForm()) == DialogResult.OK)
+                            (ParentForm as frmMain)?.NavigateTo("Nhân viên");
+                    }, primary: true);
+                Action("Chấm công", "\uE823", 104, () => (ParentForm as frmMain)?.NavigateTo("Chấm công"));
+                Action(isAdmin ? "Duyệt nghỉ phép" : "Nghỉ phép", "\uE787", 135, () => (ParentForm as frmMain)?.NavigateTo("Nghỉ phép"));
+                Action("Bảng lương", "\uE8C7", 105, () => (ParentForm as frmMain)?.NavigateTo("Bảng lương"));
+            }
+
+            banner.Controls.AddRange([date, title, actionsLabel, actions]);
+            void LayoutBanner()
+            {
+                bool wide = banner.Width >= 790;
+                int left = wide ? banner.Width - 320 : 20;
+                int top = wide ? 13 : 77;
+                date.SetBounds(20, 15, 275, 24);
+                title.SetBounds(20, 38, Math.Max(140, (wide ? left : banner.Width) - 40), 43);
+                actionsLabel.SetBounds(left, top, 150, 21);
+                actions.SetBounds(left - 1, top + 21, Math.Max(0, banner.Width - left - 15), wide ? 83 : 43);
+                var height = wide ? 129 : 153;
+                if (banner.Height != height) banner.Height = height;
+            }
+            banner.SizeChanged += (_, _) => LayoutBanner();
+            LayoutBanner();
+            return banner;
+        }
+
+        private static TableLayoutPanel CreateCardGrid(IReadOnlyList<Control> cards, int rowHeight, int cardWidth, int maxColumns)
+        {
+            var grid = new TableLayoutPanel { Margin = new Padding(0, 0, 0, 5) };
+            var columns = 0;
+            void Rearrange()
+            {
+                var next = Math.Clamp(grid.Width / cardWidth, 1, maxColumns);
+                if (next == columns) return;
+                columns = next;
+                var rows = (cards.Count + columns - 1) / columns;
+                grid.SuspendLayout();
+                grid.Controls.Clear();
+                grid.ColumnStyles.Clear();
+                grid.RowStyles.Clear();
+                grid.ColumnCount = columns;
+                grid.RowCount = rows;
+                for (var c = 0; c < columns; ++c)
+                    grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / columns));
+                for (var r = 0; r < rows; ++r)
+                    grid.RowStyles.Add(new RowStyle(SizeType.Absolute, rowHeight));
+                for (var i = 0; i < cards.Count; ++i)
+                {
+                    cards[i].Dock = DockStyle.Fill;
+                    cards[i].Margin = new Padding(0, 0, i % columns == columns - 1 ? 0 : 11, 10);
+                    grid.Controls.Add(cards[i], i % columns, i / columns);
+                }
+                grid.Height = rows * rowHeight;
+                grid.ResumeLayout(true);
+            }
+            grid.SizeChanged += (_, _) => Rearrange();
+            Rearrange();
+            return grid;
         }
 
         /// <summary>
@@ -169,33 +260,24 @@ namespace HRM.GUI.Forms.Main.TongQuan
         /// </summary>
         private TableLayoutPanel CreateSummaryCards()
         {
-            var tlp = new TableLayoutPanel
-            {
-                RowCount = 1,
-                ColumnCount = 4,
-                Height = 130,
-                Margin = new Padding(0, 0, 0, 15)
-            };
-            // Chia đều 4 cột (mỗi cột 25%)
-            for (int i = 0; i < 4; i++)
-                tlp.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+            var panels = new List<Control>();
 
             // Định nghĩa dữ liệu cho từng thẻ
             var cards = new[]
             {
-                new { Icon = "👥", Title = "Tổng nhân viên", Value = _summary!.TongNhanVien.ToString(),
-                      SubText = $"↑ {_summary.PhanTramTangNV}% so với tháng trước", SubColor = Color.FromArgb(46, 204, 113),
-                      AccentColor = Color.FromArgb(41, 128, 185) },
-                new { Icon = "✅", Title = "Đi làm hôm nay", Value = _summary.DiLamHomNay.ToString(),
-                      SubText = $"{_summary.PhanTramDiLam}% tổng nhân viên", SubColor = Color.FromArgb(46, 204, 113),
+                new { Title = "Tổng nhân viên", Value = _summary!.TongNhanVien.ToString(),
+                      SubText = $"{_summary.PhanTramTangNV:+0.#;-0.#;0}%\nso với tháng trước", SubColor = HrmTheme.Muted,
+                      AccentColor = HrmTheme.Blue },
+                new { Title = "Đi làm hôm nay", Value = _summary.DiLamHomNay.ToString(),
+                      SubText = $"{_summary.PhanTramDiLam}% tổng nhân viên", SubColor = HrmTheme.Muted,
                       AccentColor = Color.FromArgb(46, 204, 113) },
-                new { Icon = "📋", Title = "Nghỉ phép hôm nay", Value = _summary.NghiPhepHomNay.ToString(),
-                      SubText = $"{(_summary.ChenhLechNghiPhep >= 0 ? "↑" : "↓")} {Math.Abs(_summary.ChenhLechNghiPhep)} so với hôm qua",
-                      SubColor = _summary.ChenhLechNghiPhep >= 0 ? Color.FromArgb(231, 76, 60) : Color.FromArgb(46, 204, 113),
+                new { Title = "Đang nghỉ phép", Value = _summary.NghiPhepHomNay.ToString(),
+                      SubText = $"{_summary.ChenhLechNghiPhep:+0;-0;0} so với hôm qua",
+                      SubColor = HrmTheme.Muted,
                       AccentColor = Color.FromArgb(243, 156, 18) },
-                new { Icon = "⏰", Title = "Đi muộn hôm nay", Value = _summary.DiMuonHomNay.ToString(),
-                      SubText = $"{(_summary.ChenhLechDiMuon >= 0 ? "↑" : "↓")} {Math.Abs(_summary.ChenhLechDiMuon)} so với hôm qua",
-                      SubColor = _summary.ChenhLechDiMuon >= 0 ? Color.FromArgb(231, 76, 60) : Color.FromArgb(46, 204, 113),
+                new { Title = "Đi muộn hôm nay", Value = _summary.DiMuonHomNay.ToString(),
+                      SubText = $"{_summary.ChenhLechDiMuon:+0;-0;0} so với hôm qua",
+                      SubColor = HrmTheme.Muted,
                       AccentColor = Color.FromArgb(231, 76, 60) },
             };
 
@@ -204,152 +286,124 @@ namespace HRM.GUI.Forms.Main.TongQuan
                 var card = cards[i];
                 var pnl = CreateRoundedPanel(); // Tạo panel bo góc
                 pnl.Dock = DockStyle.Fill;
-                pnl.Margin = new Padding(i == 0 ? 0 : 7, 0, i == 3 ? 0 : 8, 0);
 
-                // Thanh màu nhấn ở đỉnh thẻ
-                var accentBar = new Panel { Dock = DockStyle.Top, Height = 4, BackColor = card.AccentColor };
-                pnl.Controls.Add(accentBar);
 
-                // Biểu tượng Emoji lớn làm mờ ở góc
-                var lblIcon = new Label
-                {
-                    Text = card.Icon,
-                    Font = new Font("Segoe UI Emoji", 24),
-                    AutoSize = true,
-                    Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                    ForeColor = Color.FromArgb(180, 190, 200)
-                };
-                pnl.Controls.Add(lblIcon);
-                pnl.Resize += (s, e) => { lblIcon.Location = new Point(pnl.Width - lblIcon.Width - 15, 15); };
+                var content = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4, ColumnCount = 1,
+                    Padding = new Padding(12, 8, 12, 8) };
+                content.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
+                content.RowStyles.Add(new RowStyle(SizeType.Absolute, 23));
+                content.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                content.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+                content.Controls.Add(new Panel { BackColor = card.AccentColor, Size = new Size(28, 3),
+                    Margin = new Padding(0, 3, 0, 0) }, 0, 0);
+                content.Controls.Add(new Label { Text = card.Title, Dock = DockStyle.Fill,
+                    Font = new Font("Segoe UI", 10), ForeColor = HrmTheme.Muted,
+                    Margin = Padding.Empty, TextAlign = ContentAlignment.MiddleLeft }, 0, 1);
+                content.Controls.Add(new Label { Text = card.Value, Dock = DockStyle.Fill,
+                    Font = new Font("Segoe UI", 24, FontStyle.Bold), ForeColor = HrmTheme.Navy,
+                    Margin = Padding.Empty, TextAlign = ContentAlignment.MiddleLeft }, 0, 2);
+                content.Controls.Add(new Label { Text = card.SubText, Dock = DockStyle.Fill,
+                    Font = new Font("Segoe UI", 8), ForeColor = card.SubColor,
+                    Margin = Padding.Empty, TextAlign = ContentAlignment.MiddleLeft }, 0, 3);
+                pnl.Controls.Add(content);
 
-                // Tiêu đề thẻ
-                pnl.Controls.Add(new Label
-                {
-                    Text = card.Title,
-                    Font = new Font("Segoe UI", 10),
-                    ForeColor = Color.FromArgb(120, 130, 140),
-                    Location = new Point(15, 15),
-                    AutoSize = true
-                });
-
-                // Giá trị số lớn
-                pnl.Controls.Add(new Label
-                {
-                    Text = card.Value,
-                    Font = new Font("Segoe UI", 28, FontStyle.Bold),
-                    ForeColor = Color.FromArgb(30, 50, 80),
-                    Location = new Point(12, 40),
-                    AutoSize = true
-                });
-
-                // Dòng chú thích nhỏ bên dưới (vd: % tăng trưởng)
-                pnl.Controls.Add(new Label
-                {
-                    Text = card.SubText,
-                    Font = new Font("Segoe UI", 8),
-                    ForeColor = card.SubColor,
-                    Location = new Point(15, pnl.Height - 30),
-                    AutoSize = true,
-                    Anchor = AnchorStyles.Bottom | AnchorStyles.Left
-                });
-
-                tlp.Controls.Add(pnl, i, 0);
+                panels.Add(pnl);
             }
 
-            return tlp;
+            return CreateCardGrid(panels, 127, 154, 4);
         }
 
         /// <summary>
-        /// Tạo hàng chứa 2 biểu đồ chính (Tròn và Đường)
+        /// Bố trí thống kê phòng ban và biểu đồ tăng trưởng theo chiều rộng cửa sổ.
         /// </summary>
         private TableLayoutPanel CreateChartsRow()
         {
-            var tlp = new TableLayoutPanel
+            var departmentCard = CreateChartCard("Nhân viên theo phòng ban", out var departmentBody);
+            departmentBody.AutoScroll = true;
+            if (_phongBanData is not { Count: > 0 })
+                departmentBody.Controls.Add(new Label { Text = "Chưa có dữ liệu phòng ban", Dock = DockStyle.Top, ForeColor = HrmTheme.Muted });
+            else
             {
-                RowCount = 1,
-                ColumnCount = 2,
-                Height = 320,
-                Margin = new Padding(0, 0, 0, 15)
-            };
-            tlp.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
-            tlp.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
-
-            // Biểu đồ TRÒN (Donut)
-            var pnlDonut = CreateRoundedPanel();
-            pnlDonut.Dock = DockStyle.Fill;
-            pnlDonut.Margin = new Padding(0, 0, 7, 0);
-
-            pnlDonut.Controls.Add(new Label
-            {
-                Text = "Nhân viên theo phòng ban",
-                Font = new Font("Segoe UI", 12, FontStyle.Bold),
-                ForeColor = Color.FromArgb(25, 55, 95),
-                Location = new Point(15, 15),
-                AutoSize = true
-            });
-
-            var donutCanvas = new Panel { BackColor = Color.White };
-            pnlDonut.Controls.Add(donutCanvas);
-            pnlDonut.Resize += (s, e) =>
-            {
-                donutCanvas.Location = new Point(15, 50);
-                donutCanvas.Size = new Size(pnlDonut.Width - 30, pnlDonut.Height - 65);
-                donutCanvas.Invalidate(); // Yêu cầu vẽ lại khi thay đổi kích thước
-            };
-            donutCanvas.Paint += DonutChart_Paint;
-
-            tlp.Controls.Add(pnlDonut, 0, 0);
-
-            // Biểu đồ ĐƯỜNG (Line)
-            var pnlLine = CreateRoundedPanel();
-            pnlLine.Dock = DockStyle.Fill;
-            pnlLine.Margin = new Padding(8, 0, 0, 0);
-
-            pnlLine.Controls.Add(new Label
-            {
-                Text = "Tăng trưởng nhân sự (6 tháng gần nhất)",
-                Font = new Font("Segoe UI", 12, FontStyle.Bold),
-                ForeColor = Color.FromArgb(25, 55, 95),
-                Location = new Point(15, 15),
-                AutoSize = true
-            });
-
-            var lineCanvas = new Panel { BackColor = Color.White };
-            pnlLine.Controls.Add(lineCanvas);
-            pnlLine.Resize += (s, e) =>
-            {
-                lineCanvas.Location = new Point(15, 50);
-                lineCanvas.Size = new Size(pnlLine.Width - 30, pnlLine.Height - 65);
-                lineCanvas.Invalidate();
-            };
-            lineCanvas.Paint += LineChart_Paint;
-
-            tlp.Controls.Add(pnlLine, 1, 0);
-
-            return tlp;
+                var rows = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, RowCount = _phongBanData.Count };
+                rows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                rows.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 74));
+                for (var i = 0; i < _phongBanData.Count; ++i)
+                {
+                    var department = _phongBanData[i];
+                    rows.RowStyles.Add(new RowStyle(SizeType.Absolute, 43));
+                    var name = new Label { Text = department.TenPhongBan, Dock = DockStyle.Fill,
+                        TextAlign = ContentAlignment.MiddleLeft, ForeColor = HrmTheme.Ink, Padding = new Padding(0, 0, 0, 7),
+                        Margin = new Padding(0, 0, 6, 0), AutoEllipsis = true };
+                    name.Paint += (_, args) =>
+                    {
+                        var track = new Rectangle(0, Math.Max(0, name.Height - 6), name.Width, 3);
+                        using var background = new SolidBrush(HrmTheme.Tint);
+                        using var indicator = new SolidBrush(HrmTheme.Blue);
+                        args.Graphics.FillRectangle(background, track);
+                        track.Width = (int)(track.Width * Math.Clamp(department.PhanTram / 100m, 0m, 1m));
+                        args.Graphics.FillRectangle(indicator, track);
+                    };
+                    var value = new Label { Text = $"{department.SoNhanVien} · {department.PhanTram:0.#}%",
+                        Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, ForeColor = HrmTheme.Blue,
+                        Font = new Font("Segoe UI", 9, FontStyle.Bold) };
+                    rows.Controls.Add(name, 0, i);
+                    rows.Controls.Add(value, 1, i);
+                }
+                departmentBody.Controls.Add(rows);
+            }
+            var calendarCard = CreateChartCard("Lịch tháng", out var calendarBody);
+            calendarBody.Controls.Add(new VietnameseMonthCalendar { Dock = DockStyle.Fill });
+            return CreateCardGrid([departmentCard, calendarCard], 326, 365, 2);
         }
 
-        /// <summary>
-        /// Tạo hàng dưới cùng gồm: Hoạt động gần đây, Lịch và Thông báo
-        /// </summary>
+        private TableLayoutPanel CreateOperationsRow()
+        {
+            var growth = CreateChartCard("Tăng trưởng nhân sự", out var lineCanvas);
+            lineCanvas.Paint += LineChart_Paint;
+            lineCanvas.SizeChanged += (_, _) => lineCanvas.Invalidate();
+            if (!UIHelper.IsAdmin(_session))
+                return CreateCardGrid([growth], 300, 365, 1);
+
+            var caption = _pendingLeave is null ? "Đơn nghỉ phép chờ duyệt" : $"Đơn nghỉ phép chờ duyệt ({_pendingLeave.Count})";
+            var pending = CreateChartCard(caption, out var body);
+            var action = new Button { Text = "Mở duyệt nghỉ phép", Height = 36, Dock = DockStyle.Bottom };
+            HrmTheme.StyleButton(action);
+            action.Click += (_, _) => (ParentForm as frmMain)?.NavigateTo("Nghỉ phép");
+            var rows = new ListBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, SelectionMode = SelectionMode.None,
+                ForeColor = HrmTheme.Ink, IntegralHeight = false, AccessibleName = "Đơn nghỉ phép chờ duyệt" };
+            if (_pendingLeave is { Count: > 0 })
+                foreach (var entry in _pendingLeave.Take(6))
+                    rows.Items.Add($"{entry.TenNhanVien ?? entry.MaNV ?? "Nhân viên"}   {entry.NgayBatDau:dd/MM} – {entry.NgayKetThuc:dd/MM}");
+            else
+                rows.Items.Add(_pendingLeave is null ? "Chưa tải được danh sách đơn nghỉ." : "Không có đơn nghỉ phép chờ duyệt.");
+            body.Controls.Add(rows);
+            body.Controls.Add(action);
+            return CreateCardGrid([pending, growth], 300, 365, 2);
+        }
+
+        private static Panel CreateChartCard(string title, out Panel body)
+        {
+            var card = CreateRoundedPanel();
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
+                Padding = new Padding(16, 12, 16, 12), Margin = Padding.Empty };
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.Controls.Add(new Label { Text = title, Dock = DockStyle.Fill, Margin = Padding.Empty, AutoEllipsis = true,
+                Font = new Font("Segoe UI", 12, FontStyle.Bold), ForeColor = HrmTheme.Navy }, 0, 0);
+            body = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            layout.Controls.Add(body, 0, 1);
+            card.Controls.Add(layout);
+            return card;
+        }
+
         private TableLayoutPanel CreateBottomRow()
         {
-            var tlp = new TableLayoutPanel
-            {
-                RowCount = 1,
-                ColumnCount = 3,
-                Height = 360,
-                Margin = new Padding(0)
-            };
-            tlp.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
-            tlp.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
-            tlp.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
-
             // Cột 1: HOẠT ĐỘNG GẦN ĐÂY
             var pnlActivity = CreateRoundedPanel();
             pnlActivity.Dock = DockStyle.Fill;
             pnlActivity.Margin = new Padding(0, 0, 7, 0);
-            pnlActivity.Controls.Add(new Label { Text = "Hoạt động gần đây", Font = new Font("Segoe UI", 12, FontStyle.Bold), ForeColor = Color.FromArgb(25, 55, 95), Location = new Point(15, 15), AutoSize = true });
+            pnlActivity.Controls.Add(new Label { Text = "Hoạt động gần đây", Font = new Font("Segoe UI", 12, FontStyle.Bold), ForeColor = HrmTheme.Navy, Location = new Point(15, 15), AutoSize = true });
 
             var activityScroll = new Panel { AutoScroll = true, BackColor = Color.White, Location = new Point(10, 50) };
             pnlActivity.Controls.Add(activityScroll);
@@ -364,7 +418,8 @@ namespace HRM.GUI.Forms.Main.TongQuan
                     var avatar = new Panel { Location = new Point(0, 5), Size = new Size(36, 36) };
                     avatar.Paint += (s, e) => {
                         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                        e.Graphics.FillEllipse(new SolidBrush(Color.FromArgb(41, 128, 185)), 0, 0, 35, 35);
+                        using var brush = new SolidBrush(HrmTheme.Blue);
+                        e.Graphics.FillEllipse(brush, 0, 0, 35, 35);
                         var initials = hd.TenNhanVien.Length > 0 ? hd.TenNhanVien[0].ToString() : "?";
                         using var font = new Font("Segoe UI", 12, FontStyle.Bold);
                         var sz = e.Graphics.MeasureString(initials, font);
@@ -378,20 +433,11 @@ namespace HRM.GUI.Forms.Main.TongQuan
                 }
             }
 
-            // Cột 2: LỊCH VÀ SỰ KIỆN
-            var pnlCalendar = CreateRoundedPanel();
-            pnlCalendar.Dock = DockStyle.Fill;
-            pnlCalendar.Margin = new Padding(8, 0, 7, 0);
-            pnlCalendar.Controls.Add(new Label { Text = "Lịch & Sự kiện", Font = new Font("Segoe UI", 12, FontStyle.Bold), ForeColor = Color.FromArgb(25, 55, 95), Location = new Point(15, 15), AutoSize = true });
-            var calendar = new MonthCalendar { MaxSelectionCount = 1, ShowTodayCircle = true, BackColor = Color.White };
-            pnlCalendar.Controls.Add(calendar);
-            pnlCalendar.Resize += (s, e) => { calendar.Location = new Point((pnlCalendar.Width - calendar.Width) / 2, 50); };
-
             // Cột 3: THÔNG BÁO HỆ THỐNG
             var pnlNotif = CreateRoundedPanel();
             pnlNotif.Dock = DockStyle.Fill;
             pnlNotif.Margin = new Padding(8, 0, 0, 0);
-            pnlNotif.Controls.Add(new Label { Text = "Thông báo", Font = new Font("Segoe UI", 12, FontStyle.Bold), ForeColor = Color.FromArgb(25, 55, 95), Location = new Point(15, 15), AutoSize = true });
+            pnlNotif.Controls.Add(new Label { Text = "Thông báo", Font = new Font("Segoe UI", 12, FontStyle.Bold), ForeColor = HrmTheme.Navy, Location = new Point(15, 15), AutoSize = true });
             
             var notifScroll = new Panel { AutoScroll = true, BackColor = Color.White, Location = new Point(10, 50) };
             pnlNotif.Controls.Add(notifScroll);
@@ -410,64 +456,7 @@ namespace HRM.GUI.Forms.Main.TongQuan
                 }
             }
             
-            tlp.Controls.Add(pnlActivity, 0, 0);
-            tlp.Controls.Add(pnlCalendar, 1, 0);
-            tlp.Controls.Add(pnlNotif, 2, 0);
-
-            return tlp;
-        }
-
-        // --- CÁC HÀM VẼ BIỂU ĐỒ BẰNG GDI+ ---
-
-        // 1. Vẽ biểu đồ tròn (Donut Chart) - Thống kê nhân viên theo phòng ban
-        private void DonutChart_Paint(object? sender, PaintEventArgs e)
-        {
-            if (_phongBanData == null || _phongBanData.Count == 0) return;
-            var g = e.Graphics;
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-
-            var panel = (Panel)sender!;
-            int chartSize = Math.Min(panel.Height - 20, (panel.Width / 2) - 20);
-            if (chartSize <= 0) return;
-
-            int cx = chartSize / 2 + 10;
-            int cy = panel.Height / 2;
-            var rect = new Rectangle(cx - chartSize / 2, cy - chartSize / 2, chartSize, chartSize);
-            int innerSize = (int)(chartSize * 0.55);
-            var innerRect = new Rectangle(cx - innerSize / 2, cy - innerSize / 2, innerSize, innerSize);
-
-            float startAngle = -90f;
-            for (int i = 0; i < _phongBanData.Count; i++)
-            {
-                var pb = _phongBanData[i];
-                float sweepAngle = (float)pb.PhanTram / 100f * 360f;
-                using var brush = new SolidBrush(ChartColors[i % ChartColors.Length]);
-                g.FillPie(brush, rect, startAngle, sweepAngle);
-                startAngle += sweepAngle;
-            }
-
-            using var whiteBrush = new SolidBrush(Color.White);
-            g.FillEllipse(whiteBrush, innerRect);
-
-            using var centerFont = new Font("Segoe UI", 16, FontStyle.Bold);
-            var total = _phongBanData.Sum(p => p.SoNhanVien).ToString();
-            var sz = g.MeasureString(total, centerFont);
-            g.DrawString(total, centerFont, Brushes.Black, cx - sz.Width / 2, cy - sz.Height / 2);
-
-            int legendX = cx + chartSize / 2 + 25;
-            int legendY = cy - (_phongBanData.Count * 24) / 2;
-            if (legendY < 10) legendY = 10;
-            using var legendFont = new Font("Segoe UI", 8.5f);
-
-            for (int i = 0; i < _phongBanData.Count && i < 6; i++)
-            {
-                var pb = _phongBanData[i];
-                using var colorBrush = new SolidBrush(ChartColors[i % ChartColors.Length]);
-                g.FillRectangle(colorBrush, legendX, legendY + 2, 12, 12);
-                g.DrawString($"{pb.TenPhongBan}  {pb.SoNhanVien} ({pb.PhanTram}%)",
-                    legendFont, Brushes.Black, legendX + 18, legendY);
-                legendY += 24;
-            }
+            return CreateCardGrid([pnlActivity, pnlNotif], 310, 365, 2);
         }
 
         // 2. Vẽ biểu đồ đường (Line Chart) - Thống kê tăng trưởng 6 tháng
@@ -528,11 +517,11 @@ namespace HRM.GUI.Forms.Main.TongQuan
                 g.FillPolygon(fillBrush, fillPts.ToArray());
             }
 
-            using var linePen = new Pen(Color.FromArgb(41, 128, 185), 2.5f) { LineJoin = System.Drawing.Drawing2D.LineJoin.Round };
+            using var linePen = new Pen(HrmTheme.Blue, 2.5f) { LineJoin = System.Drawing.Drawing2D.LineJoin.Round };
             g.DrawLines(linePen, points);
 
             using var dotBrush = new SolidBrush(Color.White);
-            using var dotPen = new Pen(Color.FromArgb(41, 128, 185), 2f);
+            using var dotPen = new Pen(HrmTheme.Blue, 2f);
             using var valFont = new Font("Segoe UI", 8, FontStyle.Bold);
             foreach (var pt in points)
             {
@@ -548,24 +537,33 @@ namespace HRM.GUI.Forms.Main.TongQuan
         /// <summary>
         /// Hàm tiện ích tạo Panel với hiệu ứng bo góc và viền nhạt
         /// </summary>
-        private static Panel CreateRoundedPanel()
+        private static Panel CreateRoundedPanel(Color? background = null)
         {
-            var pnl = new Panel { BackColor = Color.White };
-            pnl.Paint += (s, e) =>
+            var pnl = new Panel { BackColor = background ?? HrmTheme.Surface };
+            System.Drawing.Drawing2D.GraphicsPath? outline = null;
+            void ResizeOutline()
             {
-                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                using var pen = new Pen(Color.FromArgb(225, 230, 238), 1);
+                outline?.Dispose();
+                outline = null;
+                if (pnl.Width < 14 || pnl.Height < 14) return;
                 var rect = new Rectangle(0, 0, pnl.Width - 1, pnl.Height - 1);
-                int radius = 10;
-                using var path = new System.Drawing.Drawing2D.GraphicsPath();
-                path.AddArc(rect.X, rect.Y, radius, radius, 180, 90);
-                path.AddArc(rect.Right - radius, rect.Y, radius, radius, 270, 90);
-                path.AddArc(rect.Right - radius, rect.Bottom - radius, radius, radius, 0, 90);
-                path.AddArc(rect.X, rect.Bottom - radius, radius, radius, 90, 90);
-                path.CloseFigure();
-                pnl.Region = new Region(path); // Cắt panel theo đường bo góc
-                e.Graphics.DrawPath(pen, path); // Vẽ viền
+                outline = new System.Drawing.Drawing2D.GraphicsPath();
+                outline.AddRoundedRectangle(rect, new Size(12, 12));
+                var oldRegion = pnl.Region;
+                pnl.Region = new Region(outline);
+                oldRegion?.Dispose();
+                pnl.Invalidate();
+            }
+            pnl.SizeChanged += (_, _) => ResizeOutline();
+            pnl.Paint += (_, e) =>
+            {
+                if (outline is null) return;
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using var pen = new Pen(background ?? HrmTheme.Line);
+                e.Graphics.DrawPath(pen, outline);
             };
+            pnl.Disposed += (_, _) => outline?.Dispose();
+            ResizeOutline();
             return pnl;
         }
     }

@@ -20,7 +20,8 @@ public sealed record EmployeeProfileResponse(
     DateOnly? HireDate = null,
     DateOnly? TerminationDate = null,
     string Status = "DangLamViec",
-    string? RowVersion = null);
+    string? RowVersion = null, string? DepartmentName = null, string? PositionName = null,
+    decimal? CurrentMonthlyBase = null);
 
 public sealed record CreateEmployeeRequest(
     [Required, StringLength(100)] string FullName,
@@ -35,7 +36,8 @@ public sealed record CreateEmployeeRequest(
     Guid? DepartmentId,
     Guid? PositionId,
     [Required, StringLength(500)] string Reason,
-    [StringLength(100)] string? Username = null);
+    [StringLength(100)] string? Username = null, decimal? InitialMonthlyBase = null,
+    Guid? CandidateId = null, byte[]? CandidateRowVersion = null);
 
 public sealed record CreateEmployeeResponse(
     EmployeeProfileResponse Profile,
@@ -158,6 +160,17 @@ public sealed class UpdateEmployeeRequest
             _setProperties.Add(nameof(HireDate));
         }
     }
+
+    [StringLength(20)]
+    public string? CitizenId { get; init; }
+
+    [EmailAddress, StringLength(256)]
+    public string? Email { get; init; }
+
+    [RegularExpression("^(DangLamViec|DinhChi)$")]
+    public string? EmploymentStatus { get; init; }
+
+    public decimal? MonthlyBase { get; init; }
 
     [Required, StringLength(500)]
     public string Reason { get; init; } = string.Empty;

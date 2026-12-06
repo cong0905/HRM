@@ -15,7 +15,7 @@ import { colors } from "../../theme/colors";
 import { spacing } from "../../theme/spacing";
 import { typography } from "../../theme/typography";
 import { getMyProfile } from "../../api/profile";
-import { getFriendlyErrorMessage } from "../../api/errors";
+import { ApiClientError, getFriendlyErrorMessage } from "../../api/errors";
 import type { EmployeeProfileResponse } from "../../api/types";
 
 interface ProfileScreenProps {
@@ -27,6 +27,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack }) => {
   const [profile, setProfile] = useState<EmployeeProfileResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noProfile, setNoProfile] = useState(false);
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
   const loadProfile = useCallback(async (bypassCache = false) => {
@@ -34,7 +35,13 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack }) => {
       setErrorMsg(null);
       const data = await getMyProfile(bypassCache);
       setProfile(data);
+      setNoProfile(false);
     } catch (err) {
+      if (err instanceof ApiClientError && err.status === 404) {
+        setProfile(null);
+        setNoProfile(true);
+        return;
+      }
       const friendly = getFriendlyErrorMessage(err, "Không thể tải thông tin hồ sơ.");
       setErrorMsg(friendly.message);
     } finally {
@@ -65,6 +72,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack }) => {
           <View style={styles.centerBox}>
             <ActivityIndicator size="large" color={colors.primary} />
             <Text style={styles.loadingText}>Đang tải hồ sơ nhân sự...</Text>
+          </View>
+        ) : noProfile && !errorMsg ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Chưa có hồ sơ nhân viên</Text>
+            <Text style={styles.emptyText}>Tài khoản này chưa được liên kết với hồ sơ nhân viên.</Text>
           </View>
         ) : errorMsg ? (
           <View style={styles.errorBox}>

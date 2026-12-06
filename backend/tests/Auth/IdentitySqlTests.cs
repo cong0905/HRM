@@ -415,14 +415,18 @@ public sealed partial class FoundationSqlTests
     [Fact]
     public async Task IdentityMigration_UpgradeAndDownPreserveFoundationData()
     {
-        await using var db = sql.CreateContext();
+        await using var migrationDatabase = new SqlDatabaseFixture();
+        await migrationDatabase.InitializeAsync();
+        await using var db = migrationDatabase.CreateContext();
         var migrator = db.GetService<IMigrator>();
         try
         {
             await migrator.MigrateAsync("20261111094103_InitialFoundation");
             var department = Department.Create("T05 migration preservation", DateTimeOffset.UtcNow);
-            db.Departments.Add(department);
-            await db.SaveChangesAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO [personnel].[Departments] ([Id], [Name], [CreatedAtUtc])
+                VALUES ({department.Id}, {department.Name}, {department.CreatedAtUtc})
+                """);
             await migrator.MigrateAsync();
             Assert.Equal("T05 migration preservation", await db.Departments.Where(d => d.Id == department.Id).Select(d => d.Name).SingleAsync());
             await migrator.MigrateAsync("20261111094103_InitialFoundation");

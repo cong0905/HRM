@@ -5,6 +5,7 @@ namespace HRM.Next.Infrastructure.Identity;
 public sealed class HrmUser : IdentityUser<Guid>
 {
     public bool IsActive { get; set; }
+    public bool IsAdministrativelyLocked { get; set; }
 }
 
 public sealed class AccountSession

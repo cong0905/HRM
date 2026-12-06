@@ -120,8 +120,8 @@ export const Button: React.FC<ButtonProps> = ({
 
 const styles = StyleSheet.create({
   base: {
-    minHeight: spacing.minTouchTarget,
-    height: spacing.buttonHeight,
+    minHeight: spacing.buttonHeight,
+    paddingVertical: spacing.sm,
     borderRadius: spacing.radiusSm,
     paddingHorizontal: spacing.lg,
     flexDirection: "row",
@@ -148,6 +148,8 @@ const styles = StyleSheet.create({
   },
   baseText: {
     ...typography.button,
+    flexShrink: 1,
+    textAlign: "center",
   },
   textWhite: {
     color: colors.textInverse,

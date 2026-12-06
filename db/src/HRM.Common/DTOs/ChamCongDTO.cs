@@ -1,7 +1,15 @@
 namespace HRM.Common.DTOs;
 
+public sealed record CaLamViecDTO(TimeOnly StartsAt, TimeOnly EndsAt);
+public sealed record LichChamCongDTO(DateOnly BusinessDate, DateTimeOffset ServerTimeUtc,
+    bool CalendarConfigured, CaLamViecDTO? Shift, bool ApprovedLeave);
+
 public class ChamCongDTO
 {
+    [System.ComponentModel.Browsable(false)]
+    public Guid? ApiEmployeeId { get; set; }
+    [System.ComponentModel.Browsable(false)]
+    public string? RowVersion { get; set; }
     public int MaChamCong { get; set; }
     public int MaNhanVien { get; set; }
     public string? MaNV { get; set; }

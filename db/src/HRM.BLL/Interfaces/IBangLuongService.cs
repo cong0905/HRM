@@ -7,6 +7,9 @@ public interface IBangLuongService
     /// <summary>Danh sách bảng lương theo tháng/năm. Admin: toàn bộ; nhân viên: chỉ bản thân.</summary>
     Task<List<BangLuongDTO>> GetBangLuongAsync(int thang, int nam, bool isAdmin, int maNhanVienDangNhap);
 
+    /// <summary>Đọc số liệu đã lưu để tra cứu lịch sử lương Windows.</summary>
+    Task<List<BangLuongDTO>> GetStoredBangLuongAsync(int thang, int nam, bool isAdmin, int maNhanVienDangNhap);
+
     /// <summary>Tính lương theo hiệu suất; thưởng/phạt tự động theo điểm KPI. Giữ BHXH/BHYT/BHTN/thuế đã nhập.</summary>
     Task<int> TinhVaLuuBangLuongThangAsync(int thang, int nam);
 

@@ -391,29 +391,33 @@ public sealed partial class FoundationSqlTests
         await AssignHrScopeAsync(harness, hrUser.Id, emp.Id);
         using var hrClient = await BearerClientAsync(harness, hrUser);
 
-        // Client attempts to pass forbidden fields (role, isAdmin, citizenId, userId, salary)
-        var getRes = await hrClient.GetAsync($"/api/v1/employees/{emp.Id}");
+        var endpoint = $"/api/v1/employees/{emp.Id}";
+        using var getRes = await hrClient.GetAsync(endpoint);
+        Assert.Equal(HttpStatusCode.OK, getRes.StatusCode);
         var current = await getRes.Content.ReadFromJsonAsync<EmployeeProfileResponse>();
 
-        var maliciousJson = JsonSerializer.Serialize(new
+        var update = new Dictionary<string, object?>
         {
-            phone = "0988776655",
-            address = "Updated Address",
-            reason = "Update contact details",
-            rowVersion = current!.RowVersion,
-            citizenId = "999999999999",
-            userId = Guid.NewGuid(),
-            role = "SystemAdmin",
-            isAdmin = true,
-            salary = 99999999m
-        });
-
-        using var request = new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/employees/{emp.Id}")
-        {
-            Content = new StringContent(maliciousJson, System.Text.Encoding.UTF8, "application/json")
+            ["phone"] = "0988776655",
+            ["address"] = "Updated Address",
+            ["reason"] = "Update contact details",
+            ["rowVersion"] = current!.RowVersion,
+            ["citizenId"] = "999999999999",
+            ["userId"] = Guid.NewGuid(),
+            ["role"] = "SystemAdmin",
+            ["isAdmin"] = true,
+            ["salary"] = 99999999m
         };
 
-        using var response = await hrClient.SendAsync(request);
+        using var denied = await hrClient.PatchAsJsonAsync(endpoint, update);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        using var afterDenied = await hrClient.GetAsync(endpoint);
+        Assert.Equal(HttpStatusCode.OK, afterDenied.StatusCode);
+        var unchanged = await afterDenied.Content.ReadFromJsonAsync<EmployeeProfileResponse>();
+        Assert.Equal(current.RowVersion, unchanged!.RowVersion);
+
+        update.Remove("citizenId");
+        using var response = await hrClient.PatchAsJsonAsync(endpoint, update);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
         // Verify in database: only phone and address changed; citizenId, userId, role did not change
@@ -1506,6 +1510,44 @@ public sealed partial class FoundationSqlTests
     }
 
     [Fact]
+    public async Task Accounts_AdminUnlockRestoresOnlyAnAdministrativelyLockedAccount()
+    {
+        await using var harness = new AuthHarness(sql.ConnectionString);
+        var admin = await CreateUserWithRolesAsync(harness, "admin-unlock", HrmRoles.SystemAdmin);
+        var employee = await CreateUserWithRolesAsync(harness, "emp-unlock", HrmRoles.Employee);
+        var pending = await AuthUserAsync(harness, active: false);
+        var profile = await CreateEmployeeProfileAsync(harness, employee, "Account Unlock Employee", "001200000284");
+        using var adminClient = await BearerClientAsync(harness, admin);
+        using var oldSession = await BearerClientAsync(harness, employee);
+        var request = new DisableAccountRequest("Documented account lifecycle check");
+        var account = $"/api/v1/accounts/{employee.Id}";
+        using (var deny = await oldSession.PostAsJsonAsync(account + "/enable", request))
+            await ProblemAsync(deny, HttpStatusCode.Forbidden);
+        using (var response = await adminClient.PostAsJsonAsync(account + "/disable", request))
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var list = await adminClient.GetFromJsonAsync<PagedResult<AccountResponse>>($"/api/v1/accounts?username={employee.UserName}");
+        Assert.True(Assert.Single(list!.Items).CanEnable);
+        using (var pendingResponse = await adminClient.PostAsJsonAsync($"/api/v1/accounts/{pending.Id}/enable", request))
+            await ProblemAsync(pendingResponse, HttpStatusCode.Conflict);
+        using (var enabled = await adminClient.PostAsJsonAsync(account + "/enable", request))
+            Assert.Equal(HttpStatusCode.NoContent, enabled.StatusCode);
+        using (var revoked = await oldSession.GetAsync("/api/v1/access/me"))
+            await ProblemAsync(revoked, HttpStatusCode.Unauthorized);
+        using var fresh = await BearerClientAsync(harness, employee);
+        using (var access = await fresh.GetAsync("/api/v1/access/me"))
+            Assert.Equal(HttpStatusCode.OK, access.StatusCode);
+
+        using (var response = await adminClient.PostAsJsonAsync(account + "/disable", request))
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        await using var db = sql.CreateContext();
+        await db.EmployeeProfiles.Where(row => row.Id == profile.Id).ExecuteUpdateAsync(setters =>
+            setters.SetProperty(row => row.Status, "DaNghiViec").SetProperty(row => row.TerminationDate, new DateOnly(2026, 11, 30)));
+        using var offboarded = await adminClient.PostAsJsonAsync(account + "/enable", request);
+        await ProblemAsync(offboarded, HttpStatusCode.Conflict);
+        Assert.Equal(1, await db.AuditEvents.CountAsync(item => item.Action == "accounts.enabled" && item.EntityId == employee.Id.ToString()));
+    }
+
+    [Fact]
     public async Task HrScope_Revocation_TakesEffectImmediatelyOnNextRequest()
     {
         await using var harness = new AuthHarness(sql.ConnectionString);
@@ -1524,6 +1566,19 @@ public sealed partial class FoundationSqlTests
         using (var res = await adminClient.PostAsJsonAsync($"/api/v1/accounts/{hrUser.Id}/scopes", assignReq))
         {
             Assert.Equal(HttpStatusCode.NoContent, res.StatusCode);
+        }
+        var directory = $"/api/v1/accounts/{hrUser.Id}/scope-employees?assigned=true&keyword={Uri.EscapeDataString(emp.FullName)}";
+        using (var res = await hrClient.GetAsync(directory))
+            await ProblemAsync(res, HttpStatusCode.Forbidden);
+        var directoryBody = await adminClient.GetStringAsync(directory);
+        using (var json = JsonDocument.Parse(directoryBody))
+        {
+            var row = Assert.Single(json.RootElement.GetProperty("items").EnumerateArray());
+            Assert.Equal(emp.Id, row.GetProperty("employeeId").GetGuid());
+            Assert.Equal(emp.FullName, row.GetProperty("fullName").GetString());
+            Assert.True(row.GetProperty("isAssigned").GetBoolean());
+            Assert.Equal(new[] { "employeeCode", "employeeId", "fullName", "isAssigned" },
+                row.EnumerateObject().Select(property => property.Name).Order().ToArray());
         }
 
         // 2. HR can now read employee
@@ -1548,6 +1603,8 @@ public sealed partial class FoundationSqlTests
         {
             await ProblemAsync(res, HttpStatusCode.Forbidden);
         }
+        var after = await adminClient.GetFromJsonAsync<PagedResult<ScopeEmployeeResponse>>(directory);
+        Assert.Empty(after!.Items);
 
         // 5. Verify audit log has both assignments and revocation
         await using var scope = harness.Factory.Services.CreateAsyncScope();

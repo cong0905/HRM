@@ -37,6 +37,8 @@ public sealed class PayrollCalculationBatch
 }
 public sealed class PayrollCalculationSnapshot
 {
+    public const string LegacySource = "LegacyMigrationSource";
+
     public Guid Id { get; set; }
     public Guid BatchId { get; set; }
     public Guid EmployeeId { get; set; }

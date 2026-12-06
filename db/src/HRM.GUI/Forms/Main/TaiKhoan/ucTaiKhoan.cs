@@ -39,94 +39,40 @@ namespace HRM.GUI.Forms.Main.TaiKhoan
 
         private async Task LoadView()
         {
-            var lblTitle = new Label
-            {
-                Text = "🔑 Quản lý tài khoản",
-                Font = new Font("Segoe UI", 16, FontStyle.Bold),
-                ForeColor = Color.FromArgb(30, 60, 120),
-                AutoSize = true,
-                Location = new Point(20, 15)
-            };
+            BackColor = HrmTheme.Canvas;
+            var lblTitle = UIHelper.CreateModuleTitleLabel("Quản lý tài khoản", new Point(20, 14));
+            var toolbar = new Panel { Location = new Point(20, 54), Size = new Size(Math.Max(0, Width - 40), 99),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, BackColor = HrmTheme.Surface };
+            Label FilterLabel(string text, int left, int top) => new() { Text = text, AutoSize = true,
+                Location = new Point(left, top), ForeColor = HrmTheme.Muted };
+            var txtSearch = new TextBox { Location = new Point(12, 29), Width = 220,
+                Font = new Font("Segoe UI", 10), AccessibleName = "Tìm tài khoản", PlaceholderText = "Tên đăng nhập hoặc chủ tài khoản" };
 
-            var txtSearch = new TextBox
-            {
-                Location = new Point(20, 60),
-                Size = new Size(250, 25),
-                Font = new Font("Segoe UI", 10),
-                PlaceholderText = "Nhập tên đăng nhập hoặc Tên chủ sở hữu..."
-            };
-
-            var lblVaiTro = new Label { Text = "Vai trò:", Location = new Point(280, 63), AutoSize = true, Font = new Font("Segoe UI", 9) };
-            var cboVaiTro = new ComboBox
-            {
-                Location = new Point(330, 60),
-                Size = new Size(120, 25),
-                DropDownStyle = ComboBoxStyle.DropDownList
-            };
+            var cboVaiTro = new ComboBox { Location = new Point(244, 29), Width = 131,
+                AccessibleName = "Vai trò", DropDownStyle = ComboBoxStyle.DropDownList };
             cboVaiTro.Items.AddRange(new[] { "--- Tất cả ---", "Admin", "Quản trị viên", "Quản lý", "Nhân viên" });
             cboVaiTro.SelectedIndex = 0;
 
-            var lblTrangThai = new Label { Text = "Trạng thái:", Location = new Point(460, 63), AutoSize = true, Font = new Font("Segoe UI", 9) };
-            var cboTrangThai = new ComboBox
-            {
-                Location = new Point(530, 60),
-                Size = new Size(120, 25),
-                DropDownStyle = ComboBoxStyle.DropDownList
-            };
+            var cboTrangThai = new ComboBox { Location = new Point(387, 29), Width = 130,
+                AccessibleName = "Trạng thái", DropDownStyle = ComboBoxStyle.DropDownList };
             cboTrangThai.Items.AddRange(new[] { "--- Tất cả ---", "Hoạt động", "Đã khóa" });
             cboTrangThai.SelectedIndex = 0;
 
-            var btnReset = new Button
-            {
-                Text = "🔄 Reset",
-                Location = new Point(660, 59),
-                Size = new Size(70, 28),
-                BackColor = Color.FromArgb(149, 165, 166),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand
-            };
-            btnReset.FlatAppearance.BorderSize = 0;
-
-            var btnAdd = new Button
-            {
-                Text = "➕ Thêm mới",
-                Location = new Point(740, 59),
-                Size = new Size(100, 28),
-                BackColor = Color.FromArgb(46, 204, 113),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand
-            };
-            btnAdd.FlatAppearance.BorderSize = 0;
-
-            var btnEdit = new Button
-            {
-                Text = "✏️ Sửa",
-                Location = new Point(850, 59),
-                Size = new Size(70, 28),
-                BackColor = Color.FromArgb(241, 196, 15),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand
-            };
-            btnEdit.FlatAppearance.BorderSize = 0;
-
-            var btnDelete = new Button
-            {
-                Text = "🗑️ Xóa",
-                Location = new Point(930, 59),
-                Size = new Size(70, 28),
-                BackColor = Color.FromArgb(231, 76, 60),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand
-            };
-            btnDelete.FlatAppearance.BorderSize = 0;
+            var btnReset = new Button { Text = "Xóa bộ lọc", Bounds = new Rectangle(529, 23, 98, 32) };
+            var btnAdd = new Button { Text = "Thêm tài khoản", Bounds = new Rectangle(12, 61, 119, 32) };
+            var btnEdit = new Button { Text = "Chỉnh sửa", Bounds = new Rectangle(141, 61, 89, 32) };
+            var btnDelete = new Button { Text = "Xóa", Bounds = new Rectangle(240, 61, 65, 32) };
+            HrmTheme.StyleButton(btnReset);
+            HrmTheme.StyleButton(btnAdd, primary: true);
+            HrmTheme.StyleButton(btnEdit);
+            HrmTheme.StyleButton(btnDelete);
+            btnDelete.ForeColor = Color.Firebrick;
+            toolbar.Controls.AddRange([FilterLabel("Tìm tài khoản", 12, 8), txtSearch, FilterLabel("Vai trò", 244, 8),
+                cboVaiTro, FilterLabel("Trạng thái", 387, 8), cboTrangThai, btnReset, btnAdd, btnEdit, btnDelete]);
 
             var dgv = UIHelper.CreateStyledDataGridView("dgvTaiKhoan");
-            dgv.Location = new Point(20, 100);
-            dgv.Size = new Size(Width - 40, Height - 120);
+            dgv.Location = new Point(20, 167);
+            dgv.Size = new Size(Math.Max(0, Width - 40), Math.Max(0, Height - 187));
 
             dgv.DataBindingComplete += (_, _) =>
             {
@@ -227,15 +173,7 @@ namespace HRM.GUI.Forms.Main.TaiKhoan
             };
 
             Controls.Add(lblTitle);
-            Controls.Add(txtSearch);
-            Controls.Add(lblVaiTro);
-            Controls.Add(cboVaiTro);
-            Controls.Add(lblTrangThai);
-            Controls.Add(cboTrangThai);
-            Controls.Add(btnReset);
-            Controls.Add(btnAdd);
-            Controls.Add(btnEdit);
-            Controls.Add(btnDelete);
+            Controls.Add(toolbar);
             Controls.Add(dgv);
 
             try

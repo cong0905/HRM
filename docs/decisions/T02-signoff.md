@@ -73,7 +73,7 @@ Toàn bộ kịch bản kiểm thử được chạy độc lập trên cụm da
 ## 3. Ranh Giới Kỹ Thuật Chưa Kiểm Chứng (UNVERIFIED) & Đầu Việc Riêng
 
 > [!IMPORTANT]
-> **Đường chuyển đổi từ SQL script legacy thuần túy (`db/docs/HRM_Database.sql`) tiếp tục ở trạng thái UNVERIFIED.**
+> Biên bản T02 ban đầu chỉ xác minh đường EF. Ngày 03/12/2026, đầu việc riêng **T02-LEGACY-SQL** đã qua [kiểm thử chuyển dữ liệu tự động](../../scripts/verify_pure_legacy_sql.ps1) trên SQL Server tách riêng.
 
 1. **Nguyên nhân kỹ thuật**:
    - File script SQL legacy `db/docs/HRM_Database.sql` được tạo độc lập từ thời điểm ban đầu, hoàn toàn thiếu các bảng và cột phát sinh sau này trong chuỗi EF Core (`PasswordResetTokens`, cột `Hwid` trên `ChamCong`, sai lệch kiểu dữ liệu `datetime` vs `datetime2`).

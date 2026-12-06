@@ -33,6 +33,7 @@ public static class AuthConfiguration
             .AddSignInManager().AddDefaultTokenProviders();
         services.Configure<DataProtectionTokenProviderOptions>(options => options.TokenLifespan = TimeSpan.FromMinutes(15));
         services.AddScoped<AccountService>();
+        services.AddSingleton<WorkspaceCodes>();
         services.AddSingleton<MissingAccountPassword>();
         services.AddSingleton<IAccountMessageSender, UnconfiguredAccountMessageSender>();
         services.AddAuthentication(SessionAuthenticationHandler.SchemeName)

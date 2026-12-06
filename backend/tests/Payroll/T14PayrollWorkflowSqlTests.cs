@@ -45,7 +45,14 @@ public sealed partial class FoundationSqlTests
         await using var s=await T14StartAsync();await T14OkAsync(s,"calculate");await T14OkAsync(s,"approve");await T14OkAsync(s,"publish");
         var published=await T14StateAsync(s);Assert.Equal(published.ActiveBatchId,published.ApprovedBatchId);Assert.Equal(published.ActiveBatchId,published.PublishedBatchId);
         await T13SalaryAsync(s,"16000000",new(2026,5,1));await T14OkAsync(s,"lock");var locked=await T14StateAsync(s);Assert.Equal("Locked",locked.Status);Assert.NotNull(locked.LockedAtUtc);Assert.Equal(published.PublishedBatchId,locked.PublishedBatchId);
-        using var employee=await BearerClientAsync(s.Seed.Harness,s.Seed.Worker);var own=await employee.GetFromJsonAsync<HRM.Next.Application.Common.PagedResult<PayslipResponse>>("/api/v1/me/payslips",LeaveJsonOptions);Assert.Equal(12000000m,Assert.Single(own!.Items).Amount);
+        using var employee=await BearerClientAsync(s.Seed.Harness,s.Seed.Worker);
+        var own=await employee.GetFromJsonAsync<HRM.Next.Application.Common.PagedResult<PayslipResponse>>("/api/v1/me/payslips",LeaveJsonOptions);
+        var slip=Assert.Single(own!.Items);
+        Assert.Equal(12000000m,slip.Amount);
+        Assert.Equal(locked.PeriodCode,slip.PeriodCode);
+        Assert.Equal("Locked",slip.Status);
+        await using var database=sql.CreateContext();
+        Assert.Equal("Published",(await database.Payslips.SingleAsync()).Status);
     }
     [Fact]
     public async Task Workflow_ConcurrentSameKeyCalculate_CreatesExactlyOneRun()

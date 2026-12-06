@@ -77,6 +77,13 @@ public sealed class SqlDatabaseFixture : IAsyncLifetime
         await db.LeaveLedgerEntries.ExecuteDeleteAsync();
         await db.LeaveRecords.ExecuteDeleteAsync();
         await db.LeaveBalances.ExecuteDeleteAsync();
+        await db.CandidateInterviews.ExecuteDeleteAsync();
+        await db.Candidates.ExecuteDeleteAsync();
+        await db.JobPostings.ExecuteDeleteAsync();
+        await db.EmployeeReviews.ExecuteDeleteAsync();
+        await db.ReviewPeriods.ExecuteDeleteAsync();
+        await db.Departments.Where(department => department.ManagerId != null)
+            .ExecuteUpdateAsync(set => set.SetProperty(department => department.ManagerId, (Guid?)null));
         await db.EmployeeProfiles.ExecuteDeleteAsync();
         await db.Positions.ExecuteDeleteAsync();
         await db.Departments.ExecuteDeleteAsync();

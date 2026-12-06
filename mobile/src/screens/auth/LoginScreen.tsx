@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import {
   View,
   Text,
@@ -9,6 +10,7 @@ import {
   TouchableOpacity,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
 import { useAuth } from "../../context/AuthContext";
 import { Input } from "../../components/Input";
 import { Button } from "../../components/Button";
@@ -17,6 +19,8 @@ import { colors } from "../../theme/colors";
 import { spacing } from "../../theme/spacing";
 import { typography } from "../../theme/typography";
 import { getFriendlyErrorMessage } from "../../api/errors";
+
+const FIELD_MIST_BG = "#F7F8FA";
 
 export interface LoginScreenProps {
   onNavigateForgotPassword: () => void;
@@ -67,7 +71,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={["top", "left", "right", "bottom"]}>
+      <StatusBar style="dark" backgroundColor={colors.background} />
       <KeyboardAvoidingView
         style={styles.keyboardView}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -76,101 +81,114 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Header */}
-          <View style={styles.headerContainer}>
-            <Text style={styles.title} allowFontScaling={true}>
-              Đăng nhập hệ thống
-            </Text>
-            <Text style={styles.subtitle} allowFontScaling={true}>
-              Cổng thông tin nhân sự và dịch vụ nội bộ
-            </Text>
-          </View>
-
-          {/* Form */}
-          <View style={styles.formContainer}>
-            {/* Thông báo thu hồi hoặc chưa xác nhận từ server sau khi logout */}
-            {serverRevocationNotice && (
-              <View style={styles.noticeCard} accessibilityRole="alert">
-                <Text style={styles.noticeText} allowFontScaling={true}>
-                  {serverRevocationNotice}
+          <View style={styles.contentWrapper}>
+            <View style={styles.headerRow}>
+              <View
+                style={styles.brandMark}
+                accessible={false}
+                importantForAccessibility="no-hide-descendants"
+              >
+                <Ionicons name="people-outline" color={colors.textInverse} size={20} />
+              </View>
+              <View style={styles.headerCopy}>
+                <Text accessibilityRole="header" style={styles.title} allowFontScaling={true}>
+                  Đăng nhập hệ thống
+                </Text>
+                <Text style={styles.subtitle} allowFontScaling={true}>
+                  Quản lý công việc và hồ sơ nhân sự
                 </Text>
               </View>
-            )}
+            </View>
 
-            {errorMessage && (
-              <ErrorCard
-                message={errorMessage}
-                traceId={traceId}
-                onRetry={handleLogin}
+            <View style={styles.formCard}>
+              {/* Thông báo thu hồi hoặc chưa xác nhận từ server sau khi logout */}
+              {serverRevocationNotice && (
+                <View style={styles.noticeCard} accessibilityRole="alert">
+                  <Text style={styles.noticeText} allowFontScaling={true}>
+                    {serverRevocationNotice}
+                  </Text>
+                </View>
+              )}
+
+              {errorMessage && (
+                <ErrorCard
+                  message={errorMessage}
+                  traceId={traceId}
+                  onRetry={handleLogin}
+                />
+              )}
+
+              <Input
+                label="Tên đăng nhập"
+                placeholder="Nhập tên tài khoản"
+                value={username}
+                onChangeText={(text) => {
+                  setUsername(text);
+                  if (errorMessage) setErrorMessage(null);
+                }}
+                inputBackgroundColor={FIELD_MIST_BG}
+                autoComplete="username"
+                editable={!isLoading}
               />
-            )}
 
-            <Input
-              label="Tên đăng nhập"
-              placeholder="Nhập tên tài khoản"
-              value={username}
-              onChangeText={(text) => {
-                setUsername(text);
-                if (errorMessage) setErrorMessage(null);
-              }}
-              autoComplete="username"
-              editable={!isLoading}
-            />
+              <Input
+                label="Mật khẩu"
+                placeholder="Nhập mật khẩu"
+                value={password}
+                onChangeText={(text) => {
+                  setPassword(text);
+                  if (errorMessage) setErrorMessage(null);
+                }}
+                inputBackgroundColor={FIELD_MIST_BG}
+                isPassword={true}
+                autoComplete="current-password"
+                returnKeyType="go"
+                onSubmitEditing={isLoading ? undefined : handleLogin}
+                editable={!isLoading}
+              />
 
-            <Input
-              label="Mật khẩu"
-              placeholder="Nhập mật khẩu"
-              value={password}
-              onChangeText={(text) => {
-                setPassword(text);
-                if (errorMessage) setErrorMessage(null);
-              }}
-              isPassword={true}
-              autoComplete="password"
-              editable={!isLoading}
-            />
+              <Button
+                title="Đăng nhập"
+                onPress={handleLogin}
+                loading={isLoading}
+                disabled={isLoading}
+                style={styles.submitButton}
+              />
 
-            <Button
-              title="Đăng nhập"
-              onPress={handleLogin}
-              loading={isLoading}
-              disabled={isLoading}
-              style={styles.submitButton}
-            />
+              <View style={styles.linksContainer}>
+                <TouchableOpacity
+                  style={styles.linkButton}
+                  onPress={onNavigateForgotPassword}
+                  accessibilityRole="button"
+                  accessibilityLabel="Quên mật khẩu"
+                >
+                  <Text style={styles.linkTextPrimary} allowFontScaling={true}>
+                    Quên mật khẩu?
+                  </Text>
+                </TouchableOpacity>
 
-            <View style={styles.linksContainer}>
-              <TouchableOpacity
-                style={styles.linkButton}
-                onPress={onNavigateForgotPassword}
-                accessibilityRole="button"
-                accessibilityLabel="Quên mật khẩu"
-              >
-                <Text style={styles.linkText} allowFontScaling={true}>
-                  Quên mật khẩu?
-                </Text>
-              </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.linkButton}
+                  onPress={onNavigateResetPassword}
+                  accessibilityRole="button"
+                  accessibilityLabel="Đặt lại mật khẩu với mã"
+                >
+                  <Text style={styles.linkTextSecondary} allowFontScaling={true}>
+                    Đặt lại mật khẩu bằng mã
+                  </Text>
+                </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.linkButton}
-                onPress={onNavigateResetPassword}
-                accessibilityRole="button"
-                accessibilityLabel="Đặt lại mật khẩu với mã"
-              >
-                <Text style={styles.linkTextSecondary} allowFontScaling={true}>
-                  Đã có mã xác thực đặt lại mật khẩu?
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.linkButton}
-                onPress={onNavigateActivateAccount}
-                accessibilityRole="button"
-                accessibilityLabel="Kích hoạt tài khoản mới"
-              >
-                <Text style={styles.linkText} allowFontScaling={true}>
-                  Kích hoạt tài khoản nhân viên mới
-                </Text>
-              </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.linkButton}
+                  onPress={onNavigateActivateAccount}
+                  accessibilityRole="button"
+                  accessibilityLabel="Kích hoạt tài khoản mới"
+                >
+                  <Text style={styles.linkTextBrand} allowFontScaling={true}>
+                    Kích hoạt tài khoản mới
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
         </ScrollView>
@@ -182,37 +200,62 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.background,
   },
   keyboardView: {
     flex: 1,
   },
   scrollContent: {
     flexGrow: 1,
+    justifyContent: "center",
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.xl,
-    justifyContent: "center",
+    backgroundColor: colors.background,
   },
-  headerContainer: {
-    marginBottom: spacing.xl,
+  contentWrapper: {
+    width: "100%",
+    maxWidth: 420,
+    alignSelf: "center",
+  },
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginBottom: 18,
+  },
+  brandMark: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.navigation,
+  },
+  headerCopy: {
+    flex: 1,
   },
   title: {
-    ...typography.h1,
-    color: colors.textPrimary,
+    ...typography.h2,
+    color: colors.navigation,
   },
   subtitle: {
     ...typography.caption,
     color: colors.textSecondary,
-    marginTop: spacing.xs,
+    marginTop: 2,
   },
-  formContainer: {
-    flex: 1,
+  formCard: {
+    width: "100%",
+    padding: 18,
+    backgroundColor: colors.surface,
+    borderRadius: spacing.radiusSm,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
   noticeCard: {
     backgroundColor: colors.warningLight,
     borderWidth: 1,
     borderColor: colors.warning,
-    borderRadius: spacing.radiusSm,
+    borderRadius: 8,
     padding: spacing.md,
     marginBottom: spacing.md,
   },
@@ -222,23 +265,36 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   submitButton: {
-    marginTop: spacing.md,
+    marginTop: spacing.xs,
+    minHeight: spacing.buttonHeight,
+    borderRadius: 8,
   },
   linksContainer: {
     marginTop: spacing.lg,
+    paddingTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
     alignItems: "center",
   },
   linkButton: {
     minHeight: spacing.minTouchTarget,
     justifyContent: "center",
-    paddingVertical: spacing.xs,
+    paddingVertical: 6,
+    paddingHorizontal: spacing.md,
   },
-  linkText: {
-    ...typography.bodyMedium,
+  linkTextPrimary: {
+    ...typography.captionMedium,
+    fontSize: 14,
     color: colors.primary,
   },
   linkTextSecondary: {
-    ...typography.captionMedium,
+    ...typography.caption,
+    fontSize: 14,
     color: colors.textSecondary,
+  },
+  linkTextBrand: {
+    ...typography.captionMedium,
+    fontSize: 14,
+    color: colors.navigation,
   },
 });

@@ -8,6 +8,7 @@ import {
   Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
 import { Header } from "../../components/Header";
 import { Input } from "../../components/Input";
 import { Button } from "../../components/Button";
@@ -17,6 +18,8 @@ import { getFriendlyErrorMessage } from "../../api/errors";
 import { colors } from "../../theme/colors";
 import { spacing } from "../../theme/spacing";
 import { typography } from "../../theme/typography";
+
+const FIELD_MIST_BG = "#F7F8FA";
 
 export interface ResetPasswordScreenProps {
   onBack: () => void;
@@ -86,90 +89,99 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
+      <StatusBar style="dark" backgroundColor={colors.surface} />
       <Header title="Đặt lại mật khẩu" onBack={onBack} />
       <KeyboardAvoidingView
         style={styles.keyboardView}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-          {isSuccess ? (
-            <View style={styles.successBox} accessibilityRole="alert">
-              <Text style={styles.successTitle} allowFontScaling={true}>
-                Đặt lại mật khẩu thành công
-              </Text>
-              <Text style={styles.successText} allowFontScaling={true}>
-                Mật khẩu của bạn đã được cập nhật thành công. Bạn có thể sử dụng mật khẩu mới này để đăng nhập.
-              </Text>
-              <Button
-                title="Quay về màn hình Đăng nhập"
-                onPress={onSuccess}
-                style={styles.loginButton}
-              />
+          <SafeAreaView style={styles.cardWrapper} edges={["bottom"]}>
+            <View style={styles.formCard}>
+              {isSuccess ? (
+                <View style={styles.successBox} accessibilityRole="alert">
+                  <Text style={styles.successTitle} allowFontScaling={true}>
+                    Đặt lại mật khẩu thành công
+                  </Text>
+                  <Text style={styles.successText} allowFontScaling={true}>
+                    Mật khẩu của bạn đã được cập nhật thành công. Bạn có thể sử dụng mật khẩu mới này để đăng nhập.
+                  </Text>
+                  <Button
+                    title="Quay về màn hình Đăng nhập"
+                    onPress={onSuccess}
+                    style={styles.loginButton}
+                  />
+                </View>
+              ) : (
+                <>
+                  <Text style={styles.description} allowFontScaling={true}>
+                    Nhập mã người dùng (UserId), mã xác thực nhận từ kênh email thử nghiệm và thiết lập mật khẩu mới.
+                  </Text>
+
+                  {errorMsg && <ErrorCard message={errorMsg} />}
+
+                  <Input
+                    label="Mã người dùng (UserId GUID)"
+                    placeholder="Ví dụ: 3fa85f64-5717-4562-b3fc-2c963f66afa6"
+                    value={userId}
+                    onChangeText={(t) => {
+                      setUserId(t);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    inputBackgroundColor={FIELD_MIST_BG}
+                    editable={!loading}
+                  />
+
+                  <Input
+                    label="Mã xác thực"
+                    placeholder="Nhập mã xác thực nhận được"
+                    value={code}
+                    onChangeText={(t) => {
+                      setCode(t);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    inputBackgroundColor={FIELD_MIST_BG}
+                    editable={!loading}
+                  />
+
+                  <Input
+                    label="Mật khẩu mới"
+                    placeholder="Tối thiểu 12 ký tự"
+                    value={newPassword}
+                    onChangeText={(t) => {
+                      setNewPassword(t);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    inputBackgroundColor={FIELD_MIST_BG}
+                    isPassword={true}
+                    editable={!loading}
+                  />
+
+                  <Input
+                    label="Xác nhận mật khẩu mới"
+                    placeholder="Nhập lại mật khẩu mới"
+                    value={confirmPassword}
+                    onChangeText={(t) => {
+                      setConfirmPassword(t);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    inputBackgroundColor={FIELD_MIST_BG}
+                    isPassword={true}
+                    editable={!loading}
+                  />
+
+                  <Button
+                    title="Xác nhận đặt lại mật khẩu"
+                    onPress={handleSubmit}
+                    loading={loading}
+                    disabled={loading}
+                    style={styles.submitButton}
+                  />
+                </>
+              )}
             </View>
-          ) : (
-            <>
-              <Text style={styles.description} allowFontScaling={true}>
-                Nhập mã người dùng (UserId), mã xác thực nhận từ kênh email thử nghiệm và thiết lập mật khẩu mới.
-              </Text>
-
-              {errorMsg && <ErrorCard message={errorMsg} />}
-
-              <Input
-                label="Mã người dùng (UserId GUID)"
-                placeholder="Ví dụ: 3fa85f64-5717-4562-b3fc-2c963f66afa6"
-                value={userId}
-                onChangeText={(t) => {
-                  setUserId(t);
-                  if (errorMsg) setErrorMsg(null);
-                }}
-                editable={!loading}
-              />
-
-              <Input
-                label="Mã xác thực"
-                placeholder="Nhập mã xác thực nhận được"
-                value={code}
-                onChangeText={(t) => {
-                  setCode(t);
-                  if (errorMsg) setErrorMsg(null);
-                }}
-                editable={!loading}
-              />
-
-              <Input
-                label="Mật khẩu mới"
-                placeholder="Tối thiểu 12 ký tự"
-                value={newPassword}
-                onChangeText={(t) => {
-                  setNewPassword(t);
-                  if (errorMsg) setErrorMsg(null);
-                }}
-                isPassword={true}
-                editable={!loading}
-              />
-
-              <Input
-                label="Xác nhận mật khẩu mới"
-                placeholder="Nhập lại mật khẩu mới"
-                value={confirmPassword}
-                onChangeText={(t) => {
-                  setConfirmPassword(t);
-                  if (errorMsg) setErrorMsg(null);
-                }}
-                isPassword={true}
-                editable={!loading}
-              />
-
-              <Button
-                title="Xác nhận đặt lại mật khẩu"
-                onPress={handleSubmit}
-                loading={loading}
-                disabled={loading}
-                style={styles.submitButton}
-              />
-            </>
-          )}
+          </SafeAreaView>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -183,17 +195,37 @@ const styles = StyleSheet.create({
   },
   keyboardView: {
     flex: 1,
+    backgroundColor: colors.background,
   },
   scrollContent: {
-    padding: spacing.lg,
+    flexGrow: 1,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.xl,
+    backgroundColor: colors.background,
+  },
+  cardWrapper: {
+    width: "100%",
+    maxWidth: 420,
+    alignSelf: "center",
+  },
+  formCard: {
+    width: "100%",
+    padding: 18,
+    backgroundColor: colors.surface,
+    borderRadius: spacing.radiusSm,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
   description: {
-    ...typography.body,
+    ...typography.caption,
+    fontSize: 14,
+    lineHeight: 20,
     color: colors.textSecondary,
     marginBottom: spacing.lg,
   },
   submitButton: {
-    marginTop: spacing.md,
+    marginTop: spacing.xs,
+    borderRadius: 8,
   },
   successBox: {
     backgroundColor: colors.successLight,
@@ -201,7 +233,7 @@ const styles = StyleSheet.create({
     borderColor: colors.success,
     borderRadius: spacing.radiusSm,
     padding: spacing.lg,
-    marginTop: spacing.md,
+    marginTop: spacing.xs,
   },
   successTitle: {
     ...typography.h3,
@@ -215,5 +247,6 @@ const styles = StyleSheet.create({
   },
   loginButton: {
     marginTop: spacing.sm,
+    borderRadius: 8,
   },
 });

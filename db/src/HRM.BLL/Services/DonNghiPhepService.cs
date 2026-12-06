@@ -193,6 +193,7 @@ public class DonNghiPhepService : IDonNghiPhepService
         NgayKetThuc = d.NgayKetThuc,
         SoNgayNghi = d.SoNgayNghi,
         LyDo = d.LyDo,
+        PhanHoi = d.LyDoHuy ?? d.LyDoTuChoi,
         TrangThai = d.TrangThai,
         TenNguoiDuyet = d.NguoiPheDuyetNav?.HoTen,
         NgayTao = d.NgayTao

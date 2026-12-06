@@ -22,7 +22,7 @@ public class AuthService : IAuthService
     public async Task<UserSessionDTO?> LoginAsync(LoginDTO loginDto)
     {
         var taiKhoan = await _taiKhoanRepo.GetByUsernameAsync(loginDto.TenDangNhap);
-        if (taiKhoan == null) return null;
+        if (taiKhoan?.NhanVien is not { } employee || employee.TrangThai is "Đình chỉ" or "Nghỉ việc" or "Đã nghỉ việc") return null;
 
         if (!PasswordHelper.VerifyPassword(loginDto.MatKhau, taiKhoan.MatKhauHash))
             return null;
@@ -34,9 +34,9 @@ public class AuthService : IAuthService
         {
             MaTaiKhoan = taiKhoan.MaTaiKhoan,
             MaNhanVien = taiKhoan.MaNhanVien,
-            HoTen = taiKhoan.NhanVien.HoTen,
+            HoTen = employee.HoTen,
             VaiTro = taiKhoan.VaiTro,
-            TenPhongBan = taiKhoan.NhanVien.PhongBan?.TenPhongBan
+            TenPhongBan = employee.PhongBan?.TenPhongBan
         };
     }
 

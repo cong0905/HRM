@@ -528,3 +528,6 @@ db/src/HRM.DAL/Repositories/kimanh.md
 *.pem
 *.key
 /ops/staging/certs/
+
+# Generated verification reports and local test artifacts
+/docs/verification/runs/

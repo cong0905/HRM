@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { BackHandler, View, Text, TouchableOpacity, StyleSheet } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { BackHandler, View, Text, Pressable, StyleSheet } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { OverviewScreen } from "../screens/main/OverviewScreen";
 import { AttendanceScreen } from "../screens/main/AttendanceScreen";
@@ -8,38 +9,64 @@ import { PayrollScreen } from "../screens/main/PayrollScreen";
 import { ProfileScreen } from "../screens/main/ProfileScreen";
 import { AccountSettingsScreen } from "../screens/main/AccountSettingsScreen";
 import { ChangePasswordScreen } from "../screens/main/ChangePasswordScreen";
+import { HrmWorkspaceScreen } from "../screens/main/HrmWorkspaceScreen";
+import { ModulesScreen } from "../screens/main/ModulesScreen";
+import { useAuth } from "../context/AuthContext";
 import { colors } from "../theme/colors";
-import { spacing } from "../../src/theme/spacing";
-import { typography } from "../../src/theme/typography";
 
 export type MainTabKey =
   | "overview"
+  | "modules"
   | "attendance"
   | "leaves"
   | "payroll"
   | "profile"
   | "account"
+  | "workspace"
   | "changePassword";
 
 export const MainNavigator: React.FC = () => {
   const [activeTab, setActiveTab] = useState<MainTabKey>("overview");
+  const [workspace, setWorkspace] = useState({ path: "/", origin: "overview" as MainTabKey });
+  const [moduleSearch, setModuleSearch] = useState("");
+  const [profileOrigin, setProfileOrigin] = useState<"account" | "overview">("account");
+  const openModule = (path: string) => {
+    setWorkspace({ path, origin: activeTab });
+    setActiveTab("workspace");
+  };
+  const navigateFromHome = (tab: MainTabKey) => {
+    if (tab === "profile") setProfileOrigin("overview");
+    setActiveTab(tab);
+  };
   const insets = useSafeAreaInsets();
+  const { hasPermission } = useAuth();
+  const tabs = [
+    { key: "overview", label: "Tổng quan", icon: "home-outline", activeIcon: "home" },
+    { key: "modules", label: "Nghiệp vụ", icon: "grid-outline", activeIcon: "grid" },
+    { key: "account", label: "Tài khoản", icon: "person-circle-outline", activeIcon: "person-circle" },
+  ] as const;
+  const ownPermissions = { attendance: "attendance.read_own", leaves: "leaves.read_own", payroll: "payroll.read_own" };
+  const requiredPermission = activeTab === "attendance" || activeTab === "leaves" || activeTab === "payroll"
+    ? ownPermissions[activeTab] : undefined;
+  const screen = requiredPermission && !hasPermission(requiredPermission) ? "overview" : activeTab;
+  const showTabs = tabs.some(tab => tab.key === screen);
 
   useEffect(() => {
     const handler = BackHandler.addEventListener("hardwareBackPress", () => {
       if (activeTab === "overview") return false;
+      if (activeTab === "workspace") return false;
       if (activeTab === "changePassword" || activeTab === "profile") {
-        setActiveTab("account");
+        setActiveTab(activeTab === "profile" ? profileOrigin : "account");
         return true;
       }
       setActiveTab("overview");
       return true;
     });
     return () => handler.remove();
-  }, [activeTab]);
+  }, [activeTab, profileOrigin]);
 
   const renderContent = () => {
-    switch (activeTab) {
+    switch (screen) {
       case "attendance":
         return <AttendanceScreen onBack={() => setActiveTab("overview")} />;
       case "leaves":
@@ -47,108 +74,54 @@ export const MainNavigator: React.FC = () => {
       case "payroll":
         return <PayrollScreen onBack={() => setActiveTab("overview")} />;
       case "profile":
-        return <ProfileScreen onBack={() => setActiveTab("account")} />;
+        return <ProfileScreen onBack={() => setActiveTab(profileOrigin)} />;
       case "changePassword":
         return <ChangePasswordScreen onBack={() => setActiveTab("account")} />;
+      case "workspace":
+        return <HrmWorkspaceScreen path={workspace.path} returnLabel={workspace.origin === "modules" ? "Nghiệp vụ" : "Tổng quan"}
+          onBack={() => setActiveTab(workspace.origin)} />;
+      case "modules":
+        return <ModulesScreen query={moduleSearch} onSearch={setModuleSearch} onOpenModule={openModule} />;
       case "account":
         return (
           <AccountSettingsScreen
             onNavigateChangePassword={() => setActiveTab("changePassword")}
-            onNavigateProfile={() => setActiveTab("profile")}
+            onNavigateProfile={() => { setProfileOrigin("account"); setActiveTab("profile"); }}
           />
         );
       case "overview":
       default:
-        return <OverviewScreen onNavigateTab={(tab) => setActiveTab(tab as MainTabKey)} />;
+        return <OverviewScreen onOpenModule={openModule} onNavigateTab={navigateFromHome} />;
     }
   };
-
-  const isSubScreen = activeTab === "changePassword" || activeTab === "profile";
 
   return (
     <View style={styles.container}>
       <View style={styles.contentArea}>{renderContent()}</View>
 
-      {/* Thanh điều hướng 5 Tab chính */}
-      {!isSubScreen && (
+      {showTabs && (
         <View
-          style={[styles.tabBar, { paddingBottom: Math.max(insets.bottom, spacing.xs) }]}
+          style={[styles.tabBar, { paddingBottom: Math.max(insets.bottom, 6) }]}
           accessibilityRole="tablist"
         >
-          <TouchableOpacity
-            style={[styles.tabButton, activeTab === "overview" && styles.tabButtonActive]}
-            onPress={() => setActiveTab("overview")}
-            accessibilityRole="tab"
-            accessibilityLabel="Màn hình Tổng quan"
-            accessibilityState={{ selected: activeTab === "overview" }}
-          >
-            <Text
-              style={[styles.tabText, activeTab === "overview" && styles.tabTextActive]}
-              allowFontScaling={true}
+          {tabs.map(tab => (
+            <Pressable
+              key={tab.key}
+              style={({ pressed }) => [styles.tabButton, pressed && styles.tabPressed]}
+              onPress={() => setActiveTab(tab.key)}
+              accessibilityRole="tab"
+              accessibilityLabel={`Màn hình ${tab.label}`}
+              accessibilityState={{ selected: screen === tab.key }}
             >
-              Tổng quan
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.tabButton, activeTab === "attendance" && styles.tabButtonActive]}
-            onPress={() => setActiveTab("attendance")}
-            accessibilityRole="tab"
-            accessibilityLabel="Màn hình Chấm công"
-            accessibilityState={{ selected: activeTab === "attendance" }}
-          >
-            <Text
-              style={[styles.tabText, activeTab === "attendance" && styles.tabTextActive]}
-              allowFontScaling={true}
-            >
-              Chấm công
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.tabButton, activeTab === "leaves" && styles.tabButtonActive]}
-            onPress={() => setActiveTab("leaves")}
-            accessibilityRole="tab"
-            accessibilityLabel="Màn hình Nghỉ phép"
-            accessibilityState={{ selected: activeTab === "leaves" }}
-          >
-            <Text
-              style={[styles.tabText, activeTab === "leaves" && styles.tabTextActive]}
-              allowFontScaling={true}
-            >
-              Nghỉ phép
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.tabButton, activeTab === "payroll" && styles.tabButtonActive]}
-            onPress={() => setActiveTab("payroll")}
-            accessibilityRole="tab"
-            accessibilityLabel="Màn hình Lương"
-            accessibilityState={{ selected: activeTab === "payroll" }}
-          >
-            <Text
-              style={[styles.tabText, activeTab === "payroll" && styles.tabTextActive]}
-              allowFontScaling={true}
-            >
-              Bảng lương
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.tabButton, activeTab === "account" && styles.tabButtonActive]}
-            onPress={() => setActiveTab("account")}
-            accessibilityRole="tab"
-            accessibilityLabel="Màn hình Tài khoản"
-            accessibilityState={{ selected: activeTab === "account" }}
-          >
-            <Text
-              style={[styles.tabText, activeTab === "account" && styles.tabTextActive]}
-              allowFontScaling={true}
-            >
-              Tài khoản
-            </Text>
-          </TouchableOpacity>
+              <View style={[styles.tabIcon, screen === tab.key && styles.tabIconActive]}>
+                <Ionicons name={screen === tab.key ? tab.activeIcon : tab.icon} size={21}
+                  color={screen === tab.key ? colors.primary : colors.textSecondary} accessible={false} />
+              </View>
+              <Text style={[styles.tabText, screen === tab.key && styles.tabTextActive]}>
+                {tab.label}
+              </Text>
+            </Pressable>
+          ))}
         </View>
       )}
     </View>
@@ -171,23 +144,30 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-around",
-    paddingTop: spacing.xs,
+    paddingTop: 5,
+    paddingHorizontal: 10,
   },
   tabButton: {
     flex: 1,
-    minHeight: spacing.minTouchTarget,
+    minHeight: 52,
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: spacing.xs,
+    paddingVertical: 3,
+    gap: 3,
   },
-  tabButtonActive: {
-    borderTopWidth: 2,
-    borderTopColor: colors.primary,
+  tabIcon: {
+    minWidth: 48,
+    minHeight: 28,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 15,
   },
+  tabIconActive: { backgroundColor: colors.primaryLight },
+  tabPressed: { opacity: 0.65 },
   tabText: {
-    ...typography.captionMedium,
     color: colors.textSecondary,
-    fontSize: 11,
+    fontSize: 12,
+    fontWeight: "600",
   },
   tabTextActive: {
     color: colors.primary,

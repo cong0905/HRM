@@ -144,3 +144,9 @@ Khi chạy `adb logcat`, sử dụng bộ lọc để rà soát rò rỉ bí m�
 adb logcat *:S ReactNative:V ReactNativeJS:V | grep -E "token|password|Bearer"
 ```
 **Yêu cầu đạt:** Không có bất kỳ dòng log nào chứa Access Token, Refresh Token, mật khẩu thô của người dùng hay chuỗi token bảo vệ của ASP.NET Data Protection.
+
+## Nghiệp vụ HRM trên Android
+
+Trong tab **Tài khoản**, mở **Mở nghiệp vụ HRM**. Cửa sổ này dùng trang HRM Next qua HTTPS. Đăng nhập bằng tài khoản HRM Next để mở các màn theo quyền, bao gồm Tuyển dụng, Hiệu suất và quản trị.
+
+Đặt `EXPO_PUBLIC_HRM_WEB_URL` thành URL HTTPS của web HRM Next khi web và API chạy ở hai địa chỉ khác nhau. Khi cả hai dùng chung địa chỉ, ứng dụng mặc định dùng nguồn của `EXPO_PUBLIC_API_URL`. Bản Android đã đóng gói cần build lại để có thành phần WebView.

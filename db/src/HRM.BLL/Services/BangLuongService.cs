@@ -35,9 +35,17 @@ public class BangLuongService : IBangLuongService
 
     public async Task<List<BangLuongDTO>> GetBangLuongAsync(int thang, int nam, bool isAdmin, int maNhanVienDangNhap)
     {
-        await DongBoLuongCoBanThangAsync(thang, nam, isAdmin, maNhanVienDangNhap);
-        await DongBoBangLuongTheoHieuSuatThangAsync(thang, nam, isAdmin, maNhanVienDangNhap);
+        var today = DateTime.Today;
+        if (nam == today.Year && thang == today.Month)
+        {
+            await DongBoLuongCoBanThangAsync(thang, nam, isAdmin, maNhanVienDangNhap);
+            await DongBoBangLuongTheoHieuSuatThangAsync(thang, nam, isAdmin, maNhanVienDangNhap);
+        }
+        return await GetStoredBangLuongAsync(thang, nam, isAdmin, maNhanVienDangNhap);
+    }
 
+    public async Task<List<BangLuongDTO>> GetStoredBangLuongAsync(int thang, int nam, bool isAdmin, int maNhanVienDangNhap)
+    {
         List<BangLuong> rows;
         if (isAdmin)
             rows = await _bangLuongRepo.GetByThangNamWithNhanVienAsync(thang, nam);
@@ -72,9 +80,10 @@ public class BangLuongService : IBangLuongService
         var nv = await _nhanVienRepo.GetByIdAsync(maNhanVien);
         if (nv == null) return;
 
+        var today = DateTime.Today;
         var rows = await _db.BangLuong
             .AsTracking()
-            .Where(b => b.MaNhanVien == maNhanVien)
+            .Where(b => b.MaNhanVien == maNhanVien && b.Nam == today.Year && b.Thang == today.Month)
             .ToListAsync();
 
         var changed = false;
@@ -188,6 +197,8 @@ public class BangLuongService : IBangLuongService
 
         var hieuSuatTheoNv = await LayHieuSuatTheoThangAsync(thang, nam);
 
+        var today = DateTime.Today;
+        var isPastPeriod = tuNgay < new DateTime(today.Year, today.Month, 1);
         await _bangLuongRepo.XoaTheoThangNamAsync(thang, nam);
 
         var list = new List<BangLuong>();
@@ -196,7 +207,8 @@ public class BangLuongService : IBangLuongService
             hieuSuatTheoNv.TryGetValue(nv.MaNhanVien, out var hs);
             var heSo = TinhHeSoLuong(hs);
 
-            var luongCoBan = nv.MucLuong;
+            banGhiCu.TryGetValue(nv.MaNhanVien, out var cu);
+            var luongCoBan = isPastPeriod && cu is not null ? cu.LuongCoBan : nv.MucLuong;
             var ngayLam = await DemNgayChamCongAsync(nv.MaNhanVien, tuNgay, denNgay);
             var gioLamThem = await TongGioLamThemAsync(nv.MaNhanVien, tuNgay, denNgay);
             var tongPhuCap = await TongPhuCapTrongThangAsync(nv.MaNhanVien, tuNgay, denNgay);
@@ -204,7 +216,6 @@ public class BangLuongService : IBangLuongService
             var luongGio = luongCoBan / NgayCongChuan / GioLamMotNgay;
             var tienLamThem = Math.Round(gioLamThem * luongGio * HeSoGioLamThem, 0, MidpointRounding.AwayFromZero);
 
-            banGhiCu.TryGetValue(nv.MaNhanVien, out var cu);
             var bl = new BangLuong
             {
                 MaNhanVien = nv.MaNhanVien,

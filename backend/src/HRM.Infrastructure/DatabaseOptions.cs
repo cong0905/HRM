@@ -16,8 +16,9 @@ public sealed class DatabaseOptionsValidator : IValidateOptions<DatabaseOptions>
         {
             var builder = new SqlConnectionStringBuilder(options.ConnectionString);
             if (string.IsNullOrWhiteSpace(builder.DataSource) ||
-                !builder.InitialCatalog.StartsWith("HRM_Next_", StringComparison.OrdinalIgnoreCase))
-                return ValidateOptionsResult.Fail("ConnectionStrings:Hrm must specify a server and a dedicated HRM_Next_ database.");
+                !(builder.InitialCatalog.StartsWith("HRM_Next_", StringComparison.OrdinalIgnoreCase) ||
+                  System.Text.RegularExpressions.Regex.IsMatch(builder.InitialCatalog, "^HRM_Desktop_Demo_[0-9a-fA-F]{32}$")))
+                return ValidateOptionsResult.Fail("ConnectionStrings:Hrm must specify a server and a dedicated HRM database.");
             return ValidateOptionsResult.Success;
         }
         catch (ArgumentException)

@@ -237,8 +237,10 @@ public sealed partial class FoundationSqlTests(SqlDatabaseFixture sql, ITestOutp
     [Fact]
     public async Task MigrationDownAndUpgrade_KeepReadinessClosedUntilSchemaIsCurrent()
     {
-        await using var db = sql.CreateContext();
-        await using var factory = new ApiFactory(sql.ConnectionString, testIdentity: false, probes: false);
+        await using var migrationDatabase = new SqlDatabaseFixture();
+        await migrationDatabase.InitializeAsync();
+        await using var db = migrationDatabase.CreateContext();
+        await using var factory = new ApiFactory(migrationDatabase.ConnectionString, testIdentity: false, probes: false);
         using var client = factory.CreateClient();
         try
         {

@@ -8,6 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="../HRM.Application/HRM.Application.csproj" />
     <ProjectReference Include="../HRM.Infrastructure/HRM.Infrastructure.csproj" />
+    <PackageReference Include="BCrypt.Net-Next" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
   </ItemGroup>

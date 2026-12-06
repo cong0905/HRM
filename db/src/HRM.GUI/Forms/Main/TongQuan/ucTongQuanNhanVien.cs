@@ -1,5 +1,7 @@
+using System.Globalization;
 using HRM.Common.DTOs;
 using HRM.GUI.Helpers;
+using HRM.GUI.Integration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HRM.GUI.Forms.Main.TongQuan
@@ -9,12 +11,14 @@ namespace HRM.GUI.Forms.Main.TongQuan
         private readonly UserSessionDTO? _session;
         private FlowLayoutPanel _mainContainer = null!;
         private bool _dashboardBuilt;
+        private sealed record PayrollCard(string Title, string Amount, string Note);
+        private sealed record ReviewCard(decimal? Score, string Note);
 
         // Bảng màu chuẩn
-        private readonly Color _bgLight = Color.FromArgb(245, 247, 250);
-        private readonly Color _textPrimary = Color.FromArgb(30, 40, 50);
-        private readonly Color _textSecondary = Color.FromArgb(120, 130, 140);
-        private readonly Color _primaryBlue = Color.FromArgb(41, 128, 185);
+        private readonly Color _bgLight = HrmTheme.Canvas;
+        private readonly Color _textPrimary = HrmTheme.Navy;
+        private readonly Color _textSecondary = HrmTheme.Muted;
+        private readonly Color _primaryBlue = HrmTheme.Blue;
         private readonly Color _successGreen = Color.FromArgb(46, 204, 113);
         private readonly Color _warningOrange = Color.FromArgb(243, 156, 18);
         private readonly Color _dangerRed = Color.FromArgb(231, 76, 60);
@@ -82,8 +86,6 @@ namespace HRM.GUI.Forms.Main.TongQuan
             NhanVienDTO? nvDto = null;
             ChamCongDTO? todayCC = null;
             SoNgayPhepDTO? soPhep = null;
-            BangLuongDTO? bangLuong = null;
-            HieuSuatDTO? kpi = null;
             List<DonNghiPhepDTO> donPheps = new List<DonNghiPhepDTO>();
             List<ChamCongDTO> chamCongsThang = new List<ChamCongDTO>();
 
@@ -94,37 +96,40 @@ namespace HRM.GUI.Forms.Main.TongQuan
                     var nvService = Program.ServiceProvider.GetRequiredService<HRM.BLL.Interfaces.INhanVienService>();
                     var ccService = Program.ServiceProvider.GetRequiredService<HRM.BLL.Interfaces.IChamCongService>();
                     var phepService = Program.ServiceProvider.GetRequiredService<HRM.BLL.Interfaces.IDonNghiPhepService>();
-                    var luongService = Program.ServiceProvider.GetRequiredService<HRM.BLL.Interfaces.IBangLuongService>();
-                    var hsService = Program.ServiceProvider.GetRequiredService<HRM.BLL.Interfaces.IHieuSuatService>();
 
                     int maNV = _session.MaNhanVien;
                     var now = DateTime.Now;
 
                     nvDto = await nvService.GetByIdAsync(maNV);
-                    todayCC = await ccService.GetTodayAsync(maNV);
-                    soPhep = await phepService.GetSoNgayPhepAsync(maNV, now.Year);
-                    
-                    var dsLuong = await luongService.GetBangLuongAsync(now.Month, now.Year, false, maNV);
-                    bangLuong = dsLuong.FirstOrDefault();
-
-                    var dsKpi = await hsService.GetByNhanVienAsync(maNV);
-                    kpi = dsKpi.OrderByDescending(x => x.MaHieuSuat).FirstOrDefault();
-
-                    var allPheps = await phepService.GetByNhanVienAsync(maNV);
-                    donPheps = allPheps.OrderByDescending(x => x.NgayBatDau).Take(4).ToList();
-
-                    var startOfMonth = new DateTime(now.Year, now.Month, 1);
-                    var endOfMonth = startOfMonth.AddMonths(1).AddDays(-1);
-                    chamCongsThang = await ccService.GetHistoryAsync(maNV, startOfMonth, endOfMonth);
+                    if (CanOpenOwnAttendance)
+                    {
+                        todayCC = await ccService.GetTodayAsync(maNV);
+                        var startOfMonth = new DateTime(now.Year, now.Month, 1);
+                        chamCongsThang = await ccService.GetHistoryAsync(maNV, startOfMonth, startOfMonth.AddMonths(1).AddDays(-1));
+                    }
+                    if (CanOpenOwnLeave)
+                    {
+                        soPhep = await phepService.GetSoNgayPhepAsync(maNV, now.Year);
+                        var allPheps = await phepService.GetByNhanVienAsync(maNV);
+                        donPheps = allPheps.OrderByDescending(x => x.NgayBatDau).Take(4).ToList();
+                    }
                 }
                 catch { }
             }
 
-            // 2. Thêm HÀNG TRÊN (Profile + 4 Cards)
-            _mainContainer.Controls.Add(CreateTopRow(nvDto, todayCC, soPhep, bangLuong, kpi));
+            if (IsDisposed) return;
+            var scheduleTask = ReadTodayScheduleAsync();
+            var reviewTask = ReadReviewCardAsync();
+            var payroll = await ReadPayrollCardAsync();
+            var schedule = await scheduleTask;
+            var kpi = await reviewTask;
+            if (IsDisposed) return;
 
-            // 3. Thêm HÀNG GIỮA (Lịch, Thông báo, Đơn phép)
-            _mainContainer.Controls.Add(CreateMiddleRow(donPheps));
+            // 2. Thêm HÀNG TRÊN (Profile + 4 Cards)
+            _mainContainer.Controls.Add(CreateTopRow(nvDto, todayCC, soPhep, payroll, kpi));
+
+            // 3. Thêm hàng giữa với ca làm và đơn nghỉ phép
+            _mainContainer.Controls.Add(CreateMiddleRow(donPheps, schedule));
 
             // 4. Thêm HÀNG DƯỚI (Chấm công tháng + Quick Actions)
             _mainContainer.Controls.Add(CreateBottomRow(chamCongsThang));
@@ -132,6 +137,36 @@ namespace HRM.GUI.Forms.Main.TongQuan
             _dashboardBuilt = true;
             ApplyDashboardWidths();
             BeginInvoke(ApplyDashboardWidths);
+        }
+
+        private async Task<PayrollCard> ReadPayrollCardAsync()
+        {
+            const string latest = "Lương gần nhất";
+            if (_session is null) return new(latest, "—", "Chưa đăng nhập");
+            var session = Program.ServiceProvider.GetRequiredService<HrmApiSession>();
+            var culture = CultureInfo.GetCultureInfo("vi-VN");
+            try
+            {
+                if (session.Enabled)
+                {
+                    if (!_session.CanReadOwnPayroll) return new(latest, "—", "Chưa có quyền xem phiếu lương");
+                    var slip = await new ApiPayrollWorkspace(session).LatestOwnSlipAsync();
+                    return slip is null ? new(latest, "—", "Chưa có phiếu lương") :
+                        new(latest, slip.Amount.ToString("#,0.##", culture),
+                            slip.PublishedAtUtc is { } date ? $"Công bố {date.ToLocalTime():dd/MM/yyyy}" : "Đã ghi nhận");
+                }
+
+                var now = DateTime.Today;
+                var legacy = Program.ServiceProvider.GetRequiredService<HRM.BLL.Interfaces.IBangLuongService>();
+                var payroll = (await legacy.GetStoredBangLuongAsync(now.Month, now.Year, false, _session.MaNhanVien)).FirstOrDefault();
+                return payroll is null ? new("Lương tháng này", "—", "Chưa có bảng lương") :
+                    new("Lương tháng này", payroll.LuongThucNhan?.ToString("#,0.##", culture) ?? "—",
+                        $"Ngày tính {payroll.NgayTinhLuong:dd/MM/yyyy}");
+            }
+            catch (Exception)
+            {
+                return new(latest, "—", "Không tải được lương");
+            }
         }
 
         private int GetDashboardContentWidth()
@@ -160,7 +195,7 @@ namespace HRM.GUI.Forms.Main.TongQuan
         /// <summary>
         /// Tạo hàng trên cùng: Profile (30%) + 4 Cards (70%)
         /// </summary>
-        private TableLayoutPanel CreateTopRow(NhanVienDTO? nv, ChamCongDTO? todayCC, SoNgayPhepDTO? soPhep, BangLuongDTO? bangLuong, HieuSuatDTO? kpi)
+        private TableLayoutPanel CreateTopRow(NhanVienDTO? nv, ChamCongDTO? todayCC, SoNgayPhepDTO? soPhep, PayrollCard payroll, ReviewCard kpi)
         {
             var tlp = new TableLayoutPanel
             {
@@ -289,19 +324,21 @@ namespace HRM.GUI.Forms.Main.TongQuan
             string checkInStatus = todayCC != null ? "✅ Bạn đã check-in" : "Chưa check-in";
             Color checkInColor = todayCC != null ? _successGreen : _textSecondary;
 
-            string phepLeft = soPhep?.SoNgayConLai.ToString() ?? "0";
-            string phepTotal = soPhep?.TongSoNgayPhep.ToString() ?? "0";
+            string phepLeft = soPhep?.SoNgayConLai.ToString("0.##") ?? "0";
+            string phepTotal = soPhep?.TongSoNgayPhep.ToString("0.##") ?? "0";
             
-            string thucLinh = bangLuong?.LuongThucNhan?.ToString("N0") ?? "0";
-            string ngayLuong = bangLuong?.NgayTinhLuong.ToString("dd/MM/yyyy") ?? "--/--/----";
+            string kpiDiem = kpi.Score is { } score ? score.ToString("0.##", CultureInfo.GetCultureInfo("vi-VN")) : "—";
 
-            string kpiDiem = kpi?.DiemKPI != null ? $"{kpi.DiemKPI}/100" : "N/A";
-            string kpiRate = kpi?.TrangThaiHoanThanh ?? "Chưa đánh giá";
-
-            var c1 = CreateMiniCard("Chấm công hôm nay", checkInTime, "Giờ check-in", checkInStatus, checkInColor, "Xem chi tiết", () => (this.ParentForm as frmMain)?.ShowModule(new HRM.GUI.Forms.Main.ChamCong.ucChamCong(_session)));
-            var c2 = CreateMiniCard("Ngày phép còn lại", phepLeft, "Ngày", $"Tổng: {phepTotal} ngày/năm", _primaryBlue, "Xin nghỉ phép", () => (this.ParentForm as frmMain)?.ShowModule(new HRM.GUI.Forms.Main.NghiPhep.ucNghiPhep(_session)));
-            var c3 = CreateMiniCard("Lương tháng này", thucLinh, "Thực lĩnh", $"Ngày trả: {ngayLuong}", _textPrimary, "Xem bảng lương", () => (this.ParentForm as frmMain)?.ShowModule(new HRM.GUI.Forms.Main.BangLuong.ucBangLuong(_session)));
-            var c4 = CreateMiniCard("KPI hiện tại", kpiDiem, "Điểm", kpiRate, _warningOrange, "Xem chi tiết", () => MessageBox.Show("Tính năng KPI đang được phát triển.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information));
+            var c1 = CreateMiniCard("Chấm công hôm nay", CanOpenOwnAttendance ? checkInTime : "—", "Giờ check-in",
+                CanOpenOwnAttendance ? checkInStatus : "Chưa có quyền xem công cá nhân", checkInColor, "Xem chi tiết",
+                CanOpenOwnAttendance ? () => (ParentForm as frmMain)?.ShowAttendance(ownOnly: true) : null);
+            var c2 = CreateMiniCard("Ngày phép còn lại", CanOpenOwnLeave ? phepLeft : "—", "Ngày",
+                CanOpenOwnLeave ? $"Tổng: {phepTotal} ngày/năm" : "Chưa có quyền xem phép cá nhân", _primaryBlue, "Xem phép của tôi",
+                CanOpenOwnLeave ? () => (ParentForm as frmMain)?.ShowLeave(ownOnly: true) : null);
+            var c3 = CreateMiniCard(payroll.Title, payroll.Amount, "Thực nhận (đ)", payroll.Note, _textPrimary,
+                PayrollActionLabel, CanOpenPayroll ? () => (ParentForm as frmMain)?.ShowPayroll() : null);
+            var c4 = CreateMiniCard("KPI gần nhất", kpiDiem, "Điểm trên 100", kpi.Note, _warningOrange, "Xem hiệu suất",
+                _session?.CanReadOwnPerformance == true ? () => (ParentForm as frmMain)?.ShowOwnPerformance() : null);
 
             c1.Margin = new Padding(0, 0, 10, 0);
             c2.Margin = new Padding(5, 0, 5, 0);
@@ -318,7 +355,12 @@ namespace HRM.GUI.Forms.Main.TongQuan
             return tlp;
         }
 
-        private Panel CreateMiniCard(string title, string mainValue, string unit, string subText, Color valColor, string btnText, Action onClick)
+        private bool CanOpenPayroll => frmMain.CanOpenPayrollPage(_session, "Lương");
+        private bool CanOpenOwnAttendance => frmMain.CanOpenAttendance(_session, ownOnly: true);
+        private bool CanOpenOwnLeave => frmMain.CanOpenLeave(_session, ownOnly: true);
+        private string PayrollActionLabel => _session?.CanReadOwnPayroll == true ? "Phiếu lương của tôi" : "Xem bảng lương";
+
+        private Panel CreateMiniCard(string title, string mainValue, string unit, string subText, Color valColor, string btnText, Action? onClick)
         {
             var pnl = CreateRoundedPanel();
             pnl.Dock = DockStyle.Fill;
@@ -333,6 +375,7 @@ namespace HRM.GUI.Forms.Main.TongQuan
 
             pnl.Controls.Add(new Label { Text = subText, Font = new Font("Segoe UI", 8), ForeColor = _textSecondary, Location = new Point(15, 120), AutoSize = true });
 
+            if (onClick is null) return pnl;
             var btn = new Button
             {
                 Text = btnText,
@@ -351,100 +394,83 @@ namespace HRM.GUI.Forms.Main.TongQuan
             return pnl;
         }
 
-        /// <summary>
-        /// Tạo hàng giữa: Lịch làm việc (33%), Thông báo (33%), Đơn nghỉ phép (33%)
-        /// </summary>
-        private TableLayoutPanel CreateMiddleRow(List<DonNghiPhepDTO> donPheps)
+        private async Task<ApiWorkCalendar.Day?> ReadTodayScheduleAsync()
+        {
+            if (_session?.CanReadCalendar != true) return null;
+            try
+            {
+                var api = new ApiWorkCalendar(Program.ServiceProvider.GetRequiredService<HrmApiSession>());
+                var today = (await api.TodayAsync()).BusinessDate;
+                var month = await api.MonthAsync(today.Year, today.Month);
+                return month.Days.SingleOrDefault(day => day.Date == today);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or InvalidOperationException)
+            {
+                return null;
+            }
+        }
+
+        private async Task<ReviewCard> ReadReviewCardAsync()
+        {
+            if (_session is null) return new(null, "Chưa đăng nhập");
+            try
+            {
+                var api = Program.ServiceProvider.GetRequiredService<HrmApiSession>();
+                if (api.Enabled)
+                {
+                    if (!_session.CanReadOwnPerformance) return new(null, "Chưa có quyền xem hiệu suất");
+                    var latest = (await new ApiMyPerformance(api).ReadAsync(1, 1)).Items.FirstOrDefault();
+                    return latest is null ? new(null, "Chưa có kỳ đã chốt")
+                        : new(latest.KpiScore, latest.CompletionStatus ?? "Chưa có điểm");
+                }
+                var legacy = Program.ServiceProvider.GetRequiredService<HRM.BLL.Interfaces.IHieuSuatService>();
+                var reviews = await legacy.GetByNhanVienAsync(_session.MaNhanVien);
+                var review = reviews.OrderByDescending(row => row.MaHieuSuat).FirstOrDefault();
+                return new(review?.DiemKPI, review?.TrangThaiHoanThanh ?? "Chưa đánh giá");
+            }
+            catch (Exception)
+            {
+                return new(null, "Chưa tải được hiệu suất");
+            }
+        }
+
+        private TableLayoutPanel CreateMiddleRow(List<DonNghiPhepDTO> donPheps, ApiWorkCalendar.Day? schedule)
         {
             var tlp = new TableLayoutPanel
             {
                 RowCount = 1,
-                ColumnCount = 3,
+                ColumnCount = _session?.CanReadCalendar == true ? 2 : 1,
                 Height = 280,
                 Margin = new Padding(0, 0, 0, 20)
             };
-            for (int i = 0; i < 3; i++) tlp.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+            for (int i = 0; i < tlp.ColumnCount; i++) tlp.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / tlp.ColumnCount));
 
-            // Cột 1: Lịch làm việc
-            var pnlCal = CreateRoundedPanel();
-            pnlCal.Dock = DockStyle.Fill;
-            pnlCal.Margin = new Padding(0, 0, 10, 0);
-            pnlCal.Controls.Add(new Label { Text = "Lịch làm việc hôm nay", Font = new Font("Segoe UI", 11, FontStyle.Bold), ForeColor = _textPrimary, Location = new Point(15, 15), AutoSize = true });
-            
-            // Mock Data Lịch
-            string[] times = { "08:30 - 10:00", "10:30 - 12:00", "13:30 - 15:30", "16:00 - 17:30" };
-            string[] tasks = { "Họp nhóm kinh doanh", "Gọi khách hàng, tư vấn", "Báo cáo doanh số tuần", "Chăm sóc khách hàng cũ" };
-            string[] locs = { "Phòng họp A", "Online", "Phòng họp B", "Online" };
-            Color[] colors = { _primaryBlue, _dangerRed, _successGreen, _textSecondary };
-
-            int cy = 50;
-            for(int i=0; i<4; i++)
+            if (_session?.CanReadCalendar == true)
             {
-                var pnlItem = new Panel { Location = new Point(15, cy), Height = 35, Width = 300 };
-                var line = new Panel { BackColor = colors[i], Width = 3, Height = 20, Location = new Point(0, 0) };
-                pnlItem.Controls.Add(line);
-                pnlItem.Controls.Add(new Label { Text = times[i], Font = new Font("Segoe UI", 9), ForeColor = _textSecondary, Location = new Point(10, 2), AutoSize = true });
-                pnlItem.Controls.Add(new Label { Text = tasks[i], Font = new Font("Segoe UI", 9, FontStyle.Bold), ForeColor = _textPrimary, Location = new Point(100, 2), AutoSize = true });
-                pnlItem.Controls.Add(new Label { Text = locs[i], Font = new Font("Segoe UI", 8), ForeColor = _textSecondary, Location = new Point(250, 4), AutoSize = true });
-                
-                pnlCal.Controls.Add(pnlItem);
-                pnlCal.Resize += (s, e) => { pnlItem.Width = pnlCal.Width - 30; pnlItem.Controls[3].Location = new Point(pnlItem.Width - 70, 4); };
-                cy += 40;
+                var card = CreateMiniCard("Lịch làm việc hôm nay", schedule?.Shift ?? "—",
+                    schedule is null ? "Chưa tải được lịch làm việc" : schedule.Status,
+                    schedule is null ? "" : $"{schedule.Date:dd/MM/yyyy} · {schedule.StandardMinutes:0.##} phút tiêu chuẩn",
+                    _textPrimary, "Xem lịch theo tháng", () => (ParentForm as frmMain)?.ShowWorkCalendar());
+                card.Margin = new Padding(0, 0, 10, 0);
+                tlp.Controls.Add(card, 0, 0);
             }
 
-            var btnCal = new Button { Text = "Xem lịch tuần", FlatStyle = FlatStyle.Flat, ForeColor = _primaryBlue, BackColor = Color.White, Height = 35 };
-            btnCal.FlatAppearance.BorderColor = Color.FromArgb(220, 230, 240);
-            btnCal.Click += (s, e) => MessageBox.Show("Tính năng Lịch làm việc đang được phát triển.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            pnlCal.Controls.Add(btnCal);
-            pnlCal.Resize += (s, e) => { btnCal.Location = new Point(15, pnlCal.Height - 50); btnCal.Width = pnlCal.Width - 30; };
-            tlp.Controls.Add(pnlCal, 0, 0);
-
-            // Cột 2: Thông báo
-            var pnlNotif = CreateRoundedPanel();
-            pnlNotif.Dock = DockStyle.Fill;
-            pnlNotif.Margin = new Padding(5, 0, 5, 0);
-            pnlNotif.Controls.Add(new Label { Text = "Thông báo công ty", Font = new Font("Segoe UI", 11, FontStyle.Bold), ForeColor = _textPrimary, Location = new Point(15, 15), AutoSize = true });
-            
-            var lblViewAll = new Label { Text = "Xem tất cả", Font = new Font("Segoe UI", 9), ForeColor = _primaryBlue, AutoSize = true, Cursor = Cursors.Hand };
-            lblViewAll.Click += (s, e) => MessageBox.Show("Tính năng Thông báo công ty đang được phát triển.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            pnlNotif.Controls.Add(lblViewAll);
-            pnlNotif.Resize += (s, e) => { lblViewAll.Location = new Point(pnlNotif.Width - 80, 18); };
-
-            int ny = 50;
-            string[] nTitles = { "Thông báo nghỉ lễ 30/04 - 01/05", "Đào tạo kỹ năng bán hàng tháng 5", "Khảo sát mức độ hài lòng nhân viên" };
-            string[] nSubs = { "Công ty thông báo lịch nghỉ lễ 30/04 - 01/05...", "Phòng Nhân sự thông báo khóa đào tạo...", "Quý Anh/Chị vui lòng tham gia khảo sát..." };
-            string[] nDates = { "20/04/2024", "18/04/2024", "15/04/2024" };
-
-            for(int i=0; i<3; i++)
-            {
-                var pnlItem = new Panel { Location = new Point(15, ny), Height = 55, Width = 300 };
-                var badge = new Label { Text = "MỚI", Font = new Font("Segoe UI", 7, FontStyle.Bold), ForeColor = _successGreen, BackColor = Color.FromArgb(230, 250, 235), AutoSize = true, Location = new Point(0, 5), Padding = new Padding(3) };
-                pnlItem.Controls.Add(badge);
-                pnlItem.Controls.Add(new Label { Text = nTitles[i], Font = new Font("Segoe UI", 9, FontStyle.Bold), ForeColor = _textPrimary, Location = new Point(45, 2), AutoSize = true });
-                pnlItem.Controls.Add(new Label { Text = nSubs[i], Font = new Font("Segoe UI", 8), ForeColor = _textSecondary, Location = new Point(45, 22), AutoSize = true });
-                pnlItem.Controls.Add(new Label { Text = nDates[i], Font = new Font("Segoe UI", 8), ForeColor = _textSecondary, Location = new Point(230, 4), AutoSize = true });
-
-                pnlNotif.Controls.Add(pnlItem);
-                pnlNotif.Resize += (s, e) => { pnlItem.Width = pnlNotif.Width - 30; pnlItem.Controls[3].Location = new Point(pnlItem.Width - 70, 4); };
-                ny += 60;
-            }
-            tlp.Controls.Add(pnlNotif, 1, 0);
-
-            // Cột 3: Đơn nghỉ phép
             var pnlLeave = CreateRoundedPanel();
             pnlLeave.Dock = DockStyle.Fill;
-            pnlLeave.Margin = new Padding(10, 0, 0, 0);
+            pnlLeave.Margin = tlp.ColumnCount > 1 ? new Padding(10, 0, 0, 0) : Padding.Empty;
             pnlLeave.Controls.Add(new Label { Text = "Đơn nghỉ phép của tôi", Font = new Font("Segoe UI", 11, FontStyle.Bold), ForeColor = _textPrimary, Location = new Point(15, 15), AutoSize = true });
             
             var lblViewAll2 = new Label { Text = "Xem tất cả", Font = new Font("Segoe UI", 9), ForeColor = _primaryBlue, AutoSize = true, Cursor = Cursors.Hand };
-            lblViewAll2.Click += (s, e) => (this.ParentForm as frmMain)?.ShowModule(new HRM.GUI.Forms.Main.NghiPhep.ucNghiPhep(_session));
+            lblViewAll2.Visible = CanOpenOwnLeave;
+            lblViewAll2.Click += (s, e) => (ParentForm as frmMain)?.ShowLeave(ownOnly: true);
             pnlLeave.Controls.Add(lblViewAll2);
             pnlLeave.Resize += (s, e) => { lblViewAll2.Location = new Point(pnlLeave.Width - 80, 18); };
 
             int ly = 50;
             if (donPheps.Count == 0)
             {
-                pnlLeave.Controls.Add(new Label { Text = "Bạn chưa có đơn xin nghỉ phép nào.", Font = new Font("Segoe UI", 9, FontStyle.Italic), ForeColor = _textSecondary, Location = new Point(15, ly), AutoSize = true });
+                pnlLeave.Controls.Add(new Label { Text = CanOpenOwnLeave ? "Bạn chưa có đơn xin nghỉ phép nào." : "Chưa có quyền xem phép cá nhân",
+                    Font = new Font("Segoe UI", 9, FontStyle.Italic), ForeColor = _textSecondary, Location = new Point(15, ly), AutoSize = true });
             }
             else
             {
@@ -476,10 +502,11 @@ namespace HRM.GUI.Forms.Main.TongQuan
 
             var btnLeave = new Button { Text = "Tạo đơn nghỉ phép", FlatStyle = FlatStyle.Flat, ForeColor = _primaryBlue, BackColor = Color.White, Height = 35 };
             btnLeave.FlatAppearance.BorderColor = Color.FromArgb(220, 230, 240);
-            btnLeave.Click += (s, e) => (this.ParentForm as frmMain)?.ShowModule(new HRM.GUI.Forms.Main.NghiPhep.ucNghiPhep(_session));
+            btnLeave.Visible = CanOpenOwnLeave && (!frmMain.SharedMode || _session?.CanCreateOwnLeave == true);
+            btnLeave.Click += (s, e) => (ParentForm as frmMain)?.ShowLeave(ownOnly: true);
             pnlLeave.Controls.Add(btnLeave);
             pnlLeave.Resize += (s, e) => { btnLeave.Location = new Point(15, pnlLeave.Height - 50); btnLeave.Width = pnlLeave.Width - 30; };
-            tlp.Controls.Add(pnlLeave, 2, 0);
+            tlp.Controls.Add(pnlLeave, tlp.ColumnCount - 1, 0);
 
             return tlp;
         }
@@ -628,14 +655,18 @@ namespace HRM.GUI.Forms.Main.TongQuan
             pnlQuick.Resize += (s, e) => { flpQ.Width = pnlQuick.Width - 30; };
 
             var actions = new[] {
-                ("✅", "Check-in", Color.FromArgb(230, 250, 235), _successGreen, new Action(() => (this.ParentForm as frmMain)?.ShowModule(new HRM.GUI.Forms.Main.ChamCong.ucChamCong(_session)))),
-                ("📋", "Xin nghỉ phép", Color.FromArgb(230, 240, 255), _primaryBlue, new Action(() => (this.ParentForm as frmMain)?.ShowModule(new HRM.GUI.Forms.Main.NghiPhep.ucNghiPhep(_session)))),
-                ("💰", "Xem bảng lương", Color.FromArgb(245, 235, 255), Color.Purple, new Action(() => (this.ParentForm as frmMain)?.ShowModule(new HRM.GUI.Forms.Main.BangLuong.ucBangLuong(_session)))),
-                ("🎯", "Xem KPI", Color.FromArgb(255, 245, 230), _warningOrange, new Action(() => MessageBox.Show("Tính năng KPI đang được phát triển.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information)))
+                ("✅", "Check-in", Color.FromArgb(230, 250, 235), _successGreen,
+                    CanOpenOwnAttendance ? new Action(() => (ParentForm as frmMain)?.ShowAttendance(ownOnly: true)) : null),
+                ("📋", "Phép của tôi", Color.FromArgb(230, 240, 255), _primaryBlue,
+                    CanOpenOwnLeave ? new Action(() => (ParentForm as frmMain)?.ShowLeave(ownOnly: true)) : null),
+                ("💰", PayrollActionLabel, Color.FromArgb(245, 235, 255), Color.Purple, CanOpenPayroll ? new Action(() => (ParentForm as frmMain)?.ShowPayroll()) : null),
+                ("🎯", "Hiệu suất của tôi", Color.FromArgb(255, 245, 230), _warningOrange,
+                    _session?.CanReadOwnPerformance == true ? new Action(() => (ParentForm as frmMain)?.ShowOwnPerformance()) : null)
             };
 
             foreach (var a in actions)
             {
+                if (a.Item5 is null) continue;
                 var pnlA = new Panel { Width = 200, Height = 45, Margin = new Padding(0, 0, 0, 10), Cursor = Cursors.Hand };
                 pnlA.Click += (s, e) => a.Item5?.Invoke();
 

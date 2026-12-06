@@ -12,12 +12,15 @@ namespace HRM.Next.Infrastructure.Attendance;
 // MVP has full-day leave; no proportional mixing of paid work and paid leave.
 public static class WorkLeaveInvariant
 {
+    internal static Task<bool> HasApprovedLeaveAsync(HrmDbContext db, Guid employeeId, DateOnly day, CancellationToken token) =>
+        db.LeaveRecords.AsNoTracking().AnyAsync(leave => leave.EmployeeId == employeeId &&
+            leave.Status == "Approved" && leave.StartDate <= day && leave.EndDate >= day, token);
+
     public static async Task EnsureAttendanceAsync(HrmDbContext db,Guid employeeId,DateOnly day,
         decimal eligibleMinutes,bool completed,decimal standardMinutes,bool overtime,CancellationToken token)
     {
         if(standardMinutes<=0m || (eligibleMinutes<=0m && completed && !overtime))return;
-        if(await db.LeaveRecords.AsNoTracking().AnyAsync(l=>l.EmployeeId==employeeId &&
-            l.Status=="Approved" && l.StartDate<=day && l.EndDate>=day,token))
+        if(await HasApprovedLeaveAsync(db, employeeId, day, token))
             throw new ResourceConflictException("work_leave.paid_day_conflict",
                 "A full paid-leave day cannot also receive open attendance, paid work or overtime.");
     }

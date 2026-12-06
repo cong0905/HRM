@@ -15,6 +15,20 @@ import { displayDecimal } from "../shared/display";
 import { payrollApi, type PayslipResponse } from "./api";
 import { PayrollFeedback } from "./PayrollFeedback";
 
+const legacyPolicy = "LEGACY_PRE_MIGRATION";
+const lineLabels: Record<string, string> = {
+  StandardPay: "Lương theo công",
+  OvertimePay: "Tiền làm thêm",
+  Allowance: "Phụ cấp",
+  Bonus: "Thưởng",
+  OtherDeduction: "Khấu trừ khác",
+  DemoInsurance: "Bảo hiểm",
+  DemoTax: "Thuế thu nhập cá nhân",
+  RoundingAdjustment: "Điều chỉnh làm tròn",
+  LegacyGrossAdjustment: "Điều chỉnh thu nhập từ Windows",
+  LegacyNetAdjustment: "Điều chỉnh thực nhận từ Windows",
+};
+
 export function MyPayslips() {
   const [page, setPage] = useState(1);
   const [selectedPayslipId, setSelectedPayslipId] = useState<string | null>(null);
@@ -44,7 +58,7 @@ export function MyPayslips() {
             Phiếu lương của tôi
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            Chỉ hiển thị các phiếu lương đã được công bố chính thức. Số liệu được lưu giữ bất biến theo bản chụp tính toán.
+            Xem phiếu lương đã công bố và lịch sử lương đã khóa từ Windows.
           </Typography.Text>
         </div>
 
@@ -69,9 +83,9 @@ export function MyPayslips() {
           }}
           columns={[
             {
-              title: "Mã phiếu",
-              dataIndex: "id",
-              render: (id: string) => <code>{id.slice(0, 8)}…</code>,
+              title: "Kỳ lương",
+              dataIndex: "periodCode",
+              render: (periodCode: string | null | undefined) => periodCode || "—",
             },
             {
               title: "Số tiền thực nhận (Net)",
@@ -83,7 +97,7 @@ export function MyPayslips() {
             {
               title: "Trạng thái",
               dataIndex: "status",
-              render: (status: string) => <Tag color="success">{status === "Published" ? "Đã công bố" : status}</Tag>,
+              render: (status: string) => <Tag color="success">{status === "Locked" ? "Đã khóa" : "Đã công bố"}</Tag>,
             },
             {
               title: "Ngày công bố",
@@ -135,7 +149,7 @@ export function MyPayslips() {
               style={{ marginBottom: 16 }}
               items={[
                 { key: "period", label: "Kỳ lương", children: detail.periodCode },
-                { key: "run", label: "Bản chạy tính toán", children: `RunVersion ${detail.runVersion}` },
+                { key: "run", label: "Nguồn số liệu", children: detail.policy.version === legacyPolicy ? "Lịch sử lương Windows" : `Lần tính ${detail.runVersion}` },
                 {
                   key: "published",
                   label: "Thời điểm công bố",
@@ -158,7 +172,7 @@ export function MyPayslips() {
               dataSource={detail.calculation.lines}
               pagination={false}
               columns={[
-                { title: "Mục lương", dataIndex: "code" },
+                { title: "Mục lương", dataIndex: "code", render: (code: string) => lineLabels[code] ?? code },
                 {
                   title: `Số tiền (${detail.currency})`,
                   dataIndex: "amount",
@@ -167,10 +181,11 @@ export function MyPayslips() {
               ]}
             />
 
-            <Typography.Title level={5} style={{ marginTop: 24 }}>
-              Dữ liệu ngày công được hưởng lương (Days)
-            </Typography.Title>
-            <Table
+            {detail.policy.version !== legacyPolicy && <>
+              <Typography.Title level={5} style={{ marginTop: 24 }}>
+                Dữ liệu ngày công được hưởng lương
+              </Typography.Title>
+              <Table
               size="small"
               rowKey="date"
               dataSource={detail.days}
@@ -190,7 +205,8 @@ export function MyPayslips() {
                 },
                 { title: "Phút OT", dataIndex: "approvedOvertimeMinutes", render: displayDecimal },
               ]}
-            />
+              />
+            </>}
 
             {detail.notice && (
               <p style={{ marginTop: 16, fontSize: 12, color: "#8c8c8c" }}>

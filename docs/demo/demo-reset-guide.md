@@ -10,11 +10,11 @@ Toàn bộ tài khoản demo đã được cấu hình sẵn trong tập dữ li
 
 | Vai trò nghiệp vụ | Tên đăng nhập (Username) | Mật khẩu mặc định | Hồ sơ gắn liền | Luồng demo tương ứng |
 |---|---|---|---|---|
-| **SystemAdmin** | `admin` | `[mật khẩu demo cấp riêng]` | Quản trị viên hệ thống Phạm Quang Minh | Quản lý tài khoản, RBAC, kiểm tra Outbox & Thu hồi phiên |
-| **HR Manager** | `hr_manager` | `[mật khẩu demo cấp riêng]` | Trưởng phòng Nhân sự Trần Thị Mai | Quản lý hồ sơ nhân viên, duyệt đơn nghỉ phép, cập nhật lương |
-| **Payroll Specialist** | `payroll_specialist` | `[mật khẩu demo cấp riêng]` | Chuyên viên tính lương Lê Hoàng Nam | Tạo kỳ lương, tính toán Snapshot hàng loạt, phát hành phiếu lương |
-| **Employee (Kỹ sư)** | `employee_01` | `[mật khẩu demo cấp riêng]` | Kỹ sư phần mềm Nguyễn Văn An | Xem bảng công, nộp đơn nghỉ phép, xem phiếu lương cá nhân |
-| **Employee (Kiểm thử)** | `employee_02` | `[mật khẩu demo cấp riêng]` | Chuyên viên QA Lê Thị Bích | Kiểm thử nộp phép vượt hạn mức (chặn lỗi Invariant) |
+| **SystemAdmin** | `admin` | `Admin@Pass123` | Quản trị viên hệ thống Phạm Quang Minh | Quản lý tài khoản, RBAC, kiểm tra Outbox & Thu hồi phiên |
+| **HR Manager** | `hr_manager` | `Hr@Pass123` | Trưởng phòng Nhân sự Trần Thị Mai | Quản lý hồ sơ nhân viên, duyệt đơn nghỉ phép, cập nhật lương |
+| **Payroll Specialist** | `payroll_specialist` | `Payroll@Pass123` | Chuyên viên tính lương Lê Hoàng Nam | Tạo kỳ lương, tính toán Snapshot hàng loạt, phát hành phiếu lương |
+| **Employee (Kỹ sư)** | `employee_01` | `Employee@Pass123` | Kỹ sư phần mềm Nguyễn Văn An | Xem bảng công, nộp đơn nghỉ phép, xem phiếu lương cá nhân |
+| **Employee (Kiểm thử)** | `employee_02` | `Employee@Pass123` | Chuyên viên QA Lê Thị Bích | Kiểm thử nộp phép vượt hạn mức (chặn lỗi Invariant) |
 
 ---
 

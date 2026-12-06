@@ -18,7 +18,7 @@ using Microsoft.EntityFrameworkCore;
 namespace HRM.Next.Infrastructure.Payroll;
 
 public sealed class PayrollCalculationService(HrmDbContext db,ISecurityContext security,
-    IWorkCalendarService calendars,TimeProvider clock,IAuditRepository audit) : IPayrollCalculationService
+    IWorkCalendarService calendars,TimeProvider clock,IAuditRepository audit,SalaryHistoryWriter salaryHistory) : IPayrollCalculationService
 {
     private static readonly string[] Kinds=["Allowance","Bonus","OtherDeduction","DemoInsurance","DemoTax"];
     private void Require(string permission)
@@ -29,7 +29,6 @@ public sealed class PayrollCalculationService(HrmDbContext db,ISecurityContext s
     private static Guid Key(string raw)
     {if(raw.Length!=36 || !Guid.TryParseExact(raw,"D",out var key)||raw[14]!='4'||!"89abAB".Contains(raw[19]))throw new RequestValidationException("idempotency.invalid_key","UUIDv4 key required.");return key;}
     private static bool Month(string code,out DateOnly day)=>DateOnly.TryParseExact(code+"-01","yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out day);
-    private static bool PeriodMonth(string code,out DateOnly day)=>Month(code.Length>=7?code[..7]:code,out day);
     private async Task ReceiptLockAsync(string op,Guid key,CancellationToken t)
     {var resource=$"HRM.Payroll.Receipt.{security.CurrentUserId:N}.{op}.{key:N}";await db.Database.ExecuteSqlInterpolatedAsync($"DECLARE @r int; EXEC @r=sys.sp_getapplock @Resource={resource},@LockMode=N'Exclusive',@LockOwner=N'Transaction',@LockTimeout=15000; IF @r<0 THROW 51014,'Payroll receipt busy.',1;",t);}
     private async Task<T?> ReplayAsync<T>(string op,Guid key,string hash,CancellationToken t) where T:class
@@ -45,21 +44,16 @@ public sealed class PayrollCalculationService(HrmDbContext db,ISecurityContext s
     public async Task<SalaryHistoryResponse> AppendSalaryAsync(Guid employeeId,AppendSalaryRequest request,string key,CancellationToken t)
     {
         Require(HrmPermissions.PayrollHistoryManage);var reason=Reason(request.Reason);var uuid=Key(key);
-        if(request.EffectiveFrom.Year is <2000 or >2100 || request.MonthlyBase is <=0m or >1000000000000m)throw new RequestValidationException("payroll.invalid_salary","Invalid salary/date.");
+        if(request.EffectiveFrom.Year is <2000 or >2100 || request.MonthlyBase is <0m or >1000000000000m)throw new RequestValidationException("payroll.invalid_salary","Invalid salary/date.");
         if(decimal.Round(request.MonthlyBase,2)!=request.MonthlyBase)throw new RequestValidationException("payroll.money_precision","Money input supports at most two decimal places; no silent rounding.");
         var hash=Hash(JsonSerializer.Serialize(new{employeeId,request}));await using var tx=await db.Database.BeginTransactionAsync(t);
         await ReceiptLockAsync("salary.append",uuid,t);await PayrollDataLocks.SourceAsync(db,false,t);
         var replay=await ReplayAsync<SalaryHistoryResponse>("salary.append",uuid,hash,t);if(replay is not null){await tx.CommitAsync(t);return replay;}
         await AttendanceLocks.EmployeeAsync(db,employeeId,t);
         if(!await db.EmployeeProfiles.AnyAsync(x=>x.Id==employeeId,t))throw new PayrollNotFoundException("employee.not_found");
-        // Shared source lock serializes this range check with calculate/approve/publish.
-        var closed=await db.PayrollPeriods.AsNoTracking().Where(x=>x.Status=="Published"||x.Status=="Locked").Select(x=>x.PeriodCode).ToListAsync(t);
-        if(closed.Any(code=>PeriodMonth(code,out var day)&&day.AddMonths(1).AddDays(-1)>=request.EffectiveFrom))throw new ResourceConflictException("payroll.salary_closed_period","Effective date changes a closed period.");
-        var previous=await db.SalaryHistoryEntries.AsTracking().Where(x=>x.EmployeeId==employeeId).OrderByDescending(x=>x.EffectiveFrom).FirstOrDefaultAsync(t);
-        if(previous is not null)
-        {if(request.EffectiveFrom<=previous.EffectiveFrom)throw new ResourceConflictException("payroll.salary_effective_order","Append dates must increase; overlapping/duplicate history is forbidden.");if(!previous.EffectiveTo.HasValue||previous.EffectiveTo>=request.EffectiveFrom)previous.EffectiveTo=request.EffectiveFrom.AddDays(-1);}
-        if(previous is not null)await db.SaveChangesAsync(t);
-        var row=new SalaryHistoryEntry{Id=Guid.NewGuid(),EmployeeId=employeeId,EffectiveFrom=request.EffectiveFrom,MonthlyBase=request.MonthlyBase,Reason=reason,CreatedBy=security.CurrentUserId!.Value,CreatedAtUtc=clock.GetUtcNow()};db.SalaryHistoryEntries.Add(row);await db.SaveChangesAsync(t);
+        var row = await salaryHistory.SaveAsync(employeeId, request.EffectiveFrom, request.MonthlyBase, reason,
+            security.CurrentUserId!.Value, clock.GetUtcNow(), allowSameDayCorrection: false, t);
+        await db.SaveChangesAsync(t);
         var response=Salary(row);Receipt("salary.append",uuid,hash,response);await AuditAsync("payroll.salary_appended",row.Id,reason,t);await tx.CommitAsync(t);return response;
     }
     public async Task<IReadOnlyList<SalaryHistoryResponse>> SalaryHistoryAsync(Guid employeeId,CancellationToken t)
@@ -109,17 +103,46 @@ public sealed class PayrollCalculationService(HrmDbContext db,ISecurityContext s
         var employeeIds=employees.Select(x=>x.Id).ToList();
         if(await db.PayrollManualAdjustments.AnyAsync(x=>x.PeriodId==period.Id && x.VoidedAtUtc==null && !employeeIds.Contains(x.EmployeeId),t))
             throw new DomainRuleException("payroll.adjustment_outside_employment","Active adjustments exist for an employee outside this period; resolve them before calculation.");
-        var plan=new List<Planned>();
+        var salariesByEmployee = (await db.SalaryHistoryEntries.AsNoTracking()
+            .Where(x => employeeIds.Contains(x.EmployeeId) && x.EffectiveFrom <= end && (x.EffectiveTo == null || x.EffectiveTo >= month))
+            .OrderBy(x => x.EffectiveFrom)
+            .ToListAsync(t))
+            .ToLookup(x => x.EmployeeId);
+        var punchesByEmployee = (await db.AttendanceSummaries.AsNoTracking()
+            .Where(x => employeeIds.Contains(x.EmployeeId) && x.BusinessDate >= month && x.BusinessDate <= end)
+            .OrderBy(x => x.BusinessDate)
+            .ToListAsync(t))
+            .ToLookup(x => x.EmployeeId);
+        var punchIds = punchesByEmployee.SelectMany(g => g).Select(x => x.Id).ToList();
+        var otByAttendance = punchIds.Count == 0
+            ? Array.Empty<HRM.Next.Domain.Attendance.AttendanceOvertimeEntry>().ToLookup(x => x.AttendanceId)
+            : (await db.AttendanceOvertimeEntries.AsNoTracking()
+                .Where(x => punchIds.Contains(x.AttendanceId))
+                .OrderBy(x => x.Id)
+                .ToListAsync(t))
+                .ToLookup(x => x.AttendanceId);
+        var leavesByEmployee = (await db.LeaveRecords.AsNoTracking()
+            .Where(x => employeeIds.Contains(x.EmployeeId) && x.Status == "Approved" && x.StartDate <= end && x.EndDate >= month)
+            .OrderBy(x => x.Id)
+            .ToListAsync(t))
+            .ToLookup(x => x.EmployeeId);
+        var manualByEmployee = (await db.PayrollManualAdjustments.AsNoTracking()
+            .Where(x => employeeIds.Contains(x.EmployeeId) && x.PeriodId == period.Id && x.VoidedAtUtc == null)
+            .OrderBy(x => x.Id)
+            .ToListAsync(t))
+            .ToLookup(x => x.EmployeeId);
+
+        var plan=new List<Planned>(employees.Count);
         foreach(var employee in employees)
         {
             if(!employee.HireDate.HasValue)throw new DomainRuleException("payroll.hire_date_missing","Employee hire date required.");
-            var salaries=await db.SalaryHistoryEntries.AsNoTracking().Where(x=>x.EmployeeId==employee.Id&&x.EffectiveFrom<=end&&(x.EffectiveTo==null||x.EffectiveTo>=month)).OrderBy(x=>x.EffectiveFrom).ToListAsync(t);
-            var punches=await db.AttendanceSummaries.AsNoTracking().Where(x=>x.EmployeeId==employee.Id&&x.BusinessDate>=month&&x.BusinessDate<=end).OrderBy(x=>x.BusinessDate).ToListAsync(t);
-            var punchIds=punches.Select(x=>x.Id).ToList();var ot=await db.AttendanceOvertimeEntries.AsNoTracking().Where(x=>punchIds.Contains(x.AttendanceId)).OrderBy(x=>x.Id).ToListAsync(t);
-            var leaves=await db.LeaveRecords.AsNoTracking().Where(x=>x.EmployeeId==employee.Id&&x.Status=="Approved"&&x.StartDate<=end&&x.EndDate>=month).OrderBy(x=>x.Id).ToListAsync(t);
-            var manual=await db.PayrollManualAdjustments.AsNoTracking().Where(x=>x.EmployeeId==employee.Id&&x.PeriodId==period.Id&&x.VoidedAtUtc==null).OrderBy(x=>x.Id).ToListAsync(t);
+            var salaries = salariesByEmployee[employee.Id].ToList();
+            var punches = punchesByEmployee[employee.Id].ToList();
+            var ot = punches.SelectMany(p => otByAttendance[p.Id]).OrderBy(x => x.Id).ToList();
+            var leaves = leavesByEmployee[employee.Id].ToList();
+            var manual = manualByEmployee[employee.Id].ToList();
             decimal Sum(string kind)=>manual.Where(x=>x.Kind==kind).Sum(x=>x.Amount);
-            var facts=calendar.Select(day=>{var punch=punches.SingleOrDefault(x=>x.BusinessDate==day.Date);return new PayrollDayInput(day.Date,punch?.EligibleMinutes??0m,punch is null||punch.CheckOutUtc.HasValue,day.StandardMinutes>0m&&leaves.Any(l=>l.StartDate<=day.Date&&l.EndDate>=day.Date),punch is null?0m:ot.Where(x=>x.AttendanceId==punch.Id).Sum(x=>x.Minutes));}).ToList();
+            var facts=calendar.Select(day=>{var punch=punches.SingleOrDefault(x=>x.BusinessDate==day.Date);return new PayrollDayInput(day.Date,punch?.EligibleMinutes??0m,punch is null||punch.CheckOutUtc.HasValue,day.StandardMinutes>0m&&leaves.Any(l=>l.LeaveTypeCode!="Unpaid"&&l.StartDate<=day.Date&&l.EndDate>=day.Date),punch is null?0m:ot.Where(x=>x.AttendanceId==punch.Id).Sum(x=>x.Minutes));}).ToList();
             var input=new PayrollCalculationInput(month.Year,month.Month,employee.HireDate.Value,employee.TerminationDate,calendar,salaries.Select(x=>new PayrollSalaryRate(x.EffectiveFrom,x.EffectiveTo,x.MonthlyBase)).ToList(),facts,new(Sum("Allowance"),Sum("Bonus"),Sum("OtherDeduction"),Sum("DemoInsurance"),Sum("DemoTax")),new("POL-2026-V1"));
             var source=JsonSerializer.Serialize(new{employee.Id,employee.HireDate,employee.TerminationDate,employee.RowVersion,calendarSnapshotId=pinned.PayrollPeriodId,calendar=pinned.Calendar,salaries=salaries.Select(x=>new{x.Id,x.RowVersion}),punches=punches.Select(x=>new{x.Id,x.RowVersion}),ot=ot.Select(x=>new{x.Id,x.Minutes}),leaves=leaves.Select(x=>new{x.Id,x.RowVersion}),manual=manual.Select(x=>new{x.Id,x.RowVersion}),input});
             plan.Add(new(employee.Id,input,source,Hash(source)));
@@ -132,7 +155,11 @@ public sealed class PayrollCalculationService(HrmDbContext db,ISecurityContext s
         var query=db.PayrollCalculationBatches.AsNoTracking().Where(x=>x.PeriodId==periodId);if(version.HasValue)query=query.Where(x=>x.Version==version.Value);
         var batch=await query.OrderByDescending(x=>x.Version).FirstOrDefaultAsync(t);if(batch is null)return null;
         var rows=await db.PayrollCalculationSnapshots.AsNoTracking().Where(x=>x.BatchId==batch.Id).OrderBy(x=>x.EmployeeId).ToListAsync(t);
-        return new(batch.Id,periodId,batch.Version,batch.CapturedAtUtc,batch.InputHash,rows.Select(x=>new PayrollSnapshotResponse(x.Id,x.EmployeeId,JsonSerializer.Deserialize<PayrollCalculationInput>(x.InputJson)!,JsonSerializer.Deserialize<PayrollCalculationOutput>(x.OutputJson)!,x.InputHash)).ToList());
+        var periodCode = rows.Any(row => row.SourceJson == PayrollCalculationSnapshot.LegacySource)
+            ? await db.PayrollPeriods.Where(p => p.Id == periodId).Select(p => p.PeriodCode).SingleAsync(t)
+            : string.Empty;
+        return new(batch.Id,periodId,batch.Version,batch.CapturedAtUtc,batch.InputHash,
+            rows.Select(row => PayrollSnapshotReader.Read(row, periodCode)).ToList());
     }
     public async Task<PayrollBatchResponse?> ReadBatchAsync(Guid periodId,int? version,CancellationToken t)
     {Require(HrmPermissions.PayrollReadAll);return await ReadCoreAsync(periodId,version,t);}

@@ -14,7 +14,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HRM.Ops.Migration;
 
-public sealed class MigrationEngine(LegacyDataReader reader, HrmDbContext db)
+public sealed class MigrationEngine(LegacyDataReader reader, HrmDbContext db, bool sharedDesktop = false)
 {
     private static readonly TimeSpan VnOffset = TimeSpan.FromHours(7);
 
@@ -47,6 +47,7 @@ public sealed class MigrationEngine(LegacyDataReader reader, HrmDbContext db)
         var calendarVersion = await EnsureCalendarVersionExistsAsync(token);
 
         // 2. Migrate Departments
+        var newDepartments = new List<(LegacyDepartment Source, Department Target)>();
         foreach (var dept in departments)
         {
             var deptId = DeterministicGuid.Create(DeterministicGuid.DepartmentNamespace, $"Dept_{dept.MaPhongBan}");
@@ -59,7 +60,10 @@ public sealed class MigrationEngine(LegacyDataReader reader, HrmDbContext db)
                     ? new DateTimeOffset(dept.NgayTao.Value, VnOffset).ToUniversalTime()
                     : DateTimeOffset.UtcNow;
 
-                db.Departments.Add(CreateDepartment(deptId, dept.TenPhongBan.Trim(), createdAt));
+                var department = CreateDepartment(deptId, dept.TenPhongBan.Trim(), createdAt);
+                if (sharedDesktop) department.LinkDesktop(dept.MaPhongBan);
+                db.Departments.Add(department);
+                newDepartments.Add((dept, department));
             }
         }
         await db.SaveChangesAsync(token);
@@ -112,8 +116,9 @@ public sealed class MigrationEngine(LegacyDataReader reader, HrmDbContext db)
                     NormalizedUserName = username.ToUpperInvariant(),
                     Email = email,
                     NormalizedEmail = email.ToUpperInvariant(),
-                    IsActive = false, // Unactivated until user goes through activation invitation
-                    PasswordHash = null, // Strictly null: no BCrypt transfer, no default password
+                    IsActive = sharedDesktop && acc?.TrangThai == "Hoạt động",
+                    IsAdministrativelyLocked = sharedDesktop && acc is { TrangThai: "Đã khóa" } && !string.IsNullOrEmpty(acc.MatKhauHash),
+                    PasswordHash = sharedDesktop ? acc?.MatKhauHash : null,
                     SecurityStamp = Guid.NewGuid().ToString("D"),
                     ConcurrencyStamp = Guid.NewGuid().ToString("D"),
                     EmailConfirmed = true,
@@ -127,7 +132,7 @@ public sealed class MigrationEngine(LegacyDataReader reader, HrmDbContext db)
                 db.UserRoles.Add(new IdentityUserRole<Guid> { UserId = userId, RoleId = role.Id });
 
                 // Activation outbox message
-                db.ActivationOutboxMessages.Add(new ActivationOutboxMessage
+                if (!sharedDesktop) db.ActivationOutboxMessages.Add(new ActivationOutboxMessage
                 {
                     Id = Guid.NewGuid(),
                     UserId = userId,
@@ -190,6 +195,15 @@ public sealed class MigrationEngine(LegacyDataReader reader, HrmDbContext db)
                     CreatedAtUtc = createdAt
                 });
             }
+        }
+        await db.SaveChangesAsync(token);
+
+        foreach (var (source, target) in newDepartments)
+        {
+            var manager = source.MaTruongPhong is int id && ledger.Employees.TryGetValue(id, out var employee)
+                ? employee : (Guid?)null;
+            target.UpdateDetails(source.MoTaChucNang, source.DiaDiemLamViec, source.TrangThai, source.NganSach,
+                manager, source.NgayThanhLap is DateTime date ? DateOnly.FromDateTime(date) : null);
         }
         await db.SaveChangesAsync(token);
 
@@ -328,6 +342,10 @@ public sealed class MigrationEngine(LegacyDataReader reader, HrmDbContext db)
 
                 db.LeaveRecords.Add(new LeaveRecord
                 {
+                    LeaveTypeCode = req.MaLoaiPhep switch
+                    {
+                        2 => "Sick", 3 => "Unpaid", 4 => "Personal", 5 => "Maternity", _ => "Annual"
+                    },
                     Id = reqId,
                     EmployeeId = empId,
                     StartDate = DateOnly.FromDateTime(req.NgayBatDau),
@@ -431,7 +449,7 @@ public sealed class MigrationEngine(LegacyDataReader reader, HrmDbContext db)
                             legacyPay.BHTN,
                             legacyPay.ThueTNCN
                         }),
-                        SourceJson = "LegacyMigrationSource",
+                        SourceJson = PayrollCalculationSnapshot.LegacySource,
                         OutputJson = JsonSerializer.Serialize(new
                         {
                             PolicyVersion = "LEGACY_PRE_MIGRATION",

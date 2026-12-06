@@ -3,6 +3,7 @@ namespace HRM.Next.Domain.Personnel;
 public sealed class LeaveRecord
 {
     public Guid Id { get; set; }
+    public string LeaveTypeCode { get; set; } = "Annual";
     public Guid EmployeeId { get; set; }
     public DateOnly StartDate { get; set; }
     public DateOnly EndDate { get; set; }

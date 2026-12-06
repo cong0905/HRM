@@ -1,4 +1,5 @@
 import React from "react";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
 import { colors } from "../theme/colors";
 import { spacing } from "../theme/spacing";
@@ -27,19 +28,17 @@ export const Header: React.FC<HeaderProps> = ({
             accessibilityRole="button"
             accessibilityLabel="Quay lại"
           >
-            <Text style={styles.backText}>‹ Trở về</Text>
+            <Ionicons name="arrow-back" size={23} color={colors.navigation} />
           </TouchableOpacity>
-        ) : (
-          <View style={styles.placeholder} />
-        )}
+        ) : null}
 
         <View style={styles.titleWrapper}>
-          <Text style={styles.title} numberOfLines={1} allowFontScaling={true}>
+          <Text accessibilityRole="header" style={styles.title} allowFontScaling={true}>
             {title}
           </Text>
         </View>
 
-        <View style={styles.rightWrapper}>{rightAction || <View style={styles.placeholder} />}</View>
+        {rightAction && <View style={styles.rightWrapper}>{rightAction}</View>}
       </View>
 
       {subtitle && (
@@ -56,32 +55,30 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: 20,
     paddingVertical: spacing.sm,
   },
   topRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    gap: 12,
     minHeight: spacing.minTouchTarget,
   },
   backButton: {
-    minWidth: 60,
+    width: spacing.minTouchTarget,
     minHeight: spacing.minTouchTarget,
     justifyContent: "center",
-  },
-  backText: {
-    ...typography.bodyMedium,
-    color: colors.primary,
+    alignItems: "center",
+    borderRadius: 12,
+    backgroundColor: colors.primaryLight,
   },
   titleWrapper: {
     flex: 1,
-    alignItems: "center",
     justifyContent: "center",
   },
   title: {
     ...typography.h2,
-    textAlign: "center",
+    color: colors.navigation,
   },
   rightWrapper: {
     minWidth: 60,
@@ -89,12 +86,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "flex-end",
   },
-  placeholder: {
-    width: 60,
-  },
   subtitle: {
     ...typography.caption,
-    textAlign: "center",
     marginTop: spacing.xs,
     marginBottom: spacing.xs,
   },

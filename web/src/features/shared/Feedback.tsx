@@ -17,6 +17,7 @@ export function Feedback({ error, retry }: { error: unknown; retry?: () => void 
     "calendar.duplicate_effective_date": "Đã có phiên bản bắt đầu vào ngày này. Chọn ngày áp dụng khác.",
     "calendar.not_configured": "Chưa có lịch áp dụng cho thời gian này. Người có quyền quản lý lịch cần tạo phiên bản phù hợp.",
     "leave.insufficient_balance": "Quỹ phép không đủ cho khoảng ngày đã chọn. Kiểm tra quỹ mới nhất hoặc chọn lại ngày nghỉ.",
+    "leave.already_granted": "Nhân viên đã được cấp quỹ cho năm này. Số dư hiện tại đã được tải lại.",
     "leave.date_overlap": "Khoảng nghỉ trùng đơn đang chờ duyệt hoặc đã được duyệt. Xem lại đơn trước khi gửi.",
     "leave.cross_year_unsupported": "Đơn qua năm chưa được hỗ trợ. Tạo đơn riêng cho từng năm.",
     "leave.no_working_days": "Khoảng nghỉ không có ngày làm việc theo lịch được áp dụng.",
@@ -27,6 +28,8 @@ export function Feedback({ error, retry }: { error: unknown; retry?: () => void 
     "leave.period_closed": "Đơn thuộc kỳ lương đã công bố hoặc khóa; chỉ được xem.",
     "leave.cancel_approved_unsupported": "Không thể hủy đơn đã duyệt trong phiên bản hiện tại.",
     "attendance.period_closed": "Ngày công thuộc kỳ lương đã công bố hoặc khóa; chỉ được xem.",
+    "attendance.network_not_allowed": "Mạng hiện tại chưa được phép chấm công. Hãy kết nối mạng công ty rồi thử lại.",
+    "attendance.network_not_configured": "Chưa có danh sách mạng chấm công. Hãy liên hệ quản trị viên.",
     "attendance.self_adjustment_forbidden": "Không được tự điều chỉnh công hoặc xác nhận OT của mình.",
     "attendance.already_checked_in": "Đã có lần vào ca. Tải lại trạng thái công trước khi tiếp tục.",
     "attendance.already_checked_out": "Ngày công đã có giờ ra. Không thể chấm ra thêm lần nữa.",
@@ -41,7 +44,9 @@ export function Feedback({ error, retry }: { error: unknown; retry?: () => void 
     "idempotency.payload_mismatch": "Nội dung thao tác đã thay đổi. Tải lại dữ liệu và xác nhận quyết định mới.",
   };
   if (parsed.code && messages[parsed.code]) parsed.message = messages[parsed.code]!;
-  if (error instanceof ApiClientError && error.status === 403) parsed.message = "Bạn không có quyền thực hiện thao tác hoặc xem bản ghi này.";
+  if (error instanceof ApiClientError && error.status === 403 && !(parsed.code && messages[parsed.code])) {
+    parsed.message = "Bạn không có quyền thực hiện thao tác hoặc xem bản ghi này.";
+  }
   if (error instanceof ApiClientError && error.status === 401) return <Alert type="warning" showIcon message="Phiên đăng nhập đã hết hạn" description={<Button onClick={() => void client.invalidateQueries({ queryKey: AUTH_QUERY_KEY })}>Đăng nhập lại</Button>} />;
   return <ErrorAlert {...parsed} onRetry={retry} />;
 }

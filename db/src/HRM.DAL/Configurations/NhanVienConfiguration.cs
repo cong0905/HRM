@@ -10,7 +10,7 @@ public class NhanVienConfiguration : IEntityTypeConfiguration<NhanVien>
 {
     public void Configure(EntityTypeBuilder<NhanVien> builder)
     {
-        builder.ToTable("NhanVien");
+        builder.ToTable("NhanVien", table => table.UseSqlOutputClause(false));
         builder.HasKey(e => e.MaNhanVien);
 
         builder.Property(e => e.MaNV).HasMaxLength(10)
